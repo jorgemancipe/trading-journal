@@ -13,7 +13,7 @@ export default function TradeForm() {
   const [exit, setExit] = useState(0);
   const [risk, setRisk] = useState(0);
   const [strategy, setStrategy] = useState("ORB");
-
+  const [notes, setNotes] = useState("");
   // ✅ Live PnL
   const pnl = useMemo(() => {
     if (!quantity || !entry || !exit) return 0;

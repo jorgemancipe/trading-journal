@@ -1,5 +1,7 @@
 "use client";
 
+import { useMemo } from "react";
+import { useTrades } from "../context/TradesContext";
 /* ---------- helpers ---------- */
 function avgR(trades: { profit: number; risk: number }[]) {
   if (!trades.length) return 0;
@@ -59,10 +61,10 @@ export default function DashboardPage() {
   let regime: "TRENDING" | "CHOPPY" | "DANGER" | "NEUTRAL" = "NEUTRAL";
   let allowedStrategies: string[] = [];
 
-  if (avg <= 0 || dd >= 0.25) {
+  if (avg <= 0 || dd >= 500) {
     regime = "DANGER";
     allowedStrategies = [];
-  } else if (Math.abs(recent - avg) > 0.2 || dd >= 0.15) {
+  } else if (Math.abs(recent - avg) > 0.2 || dd >= 250) {
     regime = "CHOPPY";
     allowedStrategies = ["VWAP Reversion"];
   } else {
@@ -228,6 +230,5 @@ function Card({
   );
 }
 
-import { useMemo } from "react";
-import { useTrades } from "../context/TradesContext";
+
 
