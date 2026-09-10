@@ -50,6 +50,7 @@ export function TradesProvider({
   children: React.ReactNode;
 }) {
   const [trades, setTradesState] = useState<Trade[]>([]);
+  console.log("CURRENT TRADES:", trades);
   const [storageLoaded, setStorageLoaded] =
     useState(false);
 

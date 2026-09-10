@@ -5,6 +5,10 @@ import TradesClient from "./TradesClient";
 import RiskPanel from "./RiskPanel";
 import Dashboard from "./Dashboard";
 import DailyScoreChart from "./DailyScoreChart";
+import CalendarHeatmap from "./CalendarHeatmap";
+import TradeCountByDate from "./TradeCountByDate";
+import SessionAnalysis from "./SessionAnalysis";
+import TradeHistory from "./TradeHistory";
 
 export default function TradesPage() {
   return (
@@ -22,6 +26,14 @@ export default function TradesPage() {
       <Dashboard />
 
       <DailyScoreChart />
+
+      <CalendarHeatmap />
+
+      <TradeCountByDate />
+
+      <SessionAnalysis />
+     <TradeHistory /> 
+     
     </div>
   );
 }
