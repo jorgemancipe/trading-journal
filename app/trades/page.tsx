@@ -9,7 +9,7 @@ import CalendarHeatmap from "./CalendarHeatmap";
 import TradeCountByDate from "./TradeCountByDate";
 import SessionAnalysis from "./SessionAnalysis";
 import TradeHistory from "./TradeHistory";
-import EquityChart from "./EquityChart";
+import EquityChart from "./EquityChart(ren)";
 
 export default function TradesPage() {
   return (
