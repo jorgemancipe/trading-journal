@@ -11,13 +11,13 @@ import SessionAnalysis from "./SessionAnalysis";
 import TradeHistory from "./TradeHistory";
 import EquityChart from "./EquityChart";
 import MonthlyAnalysis from "./MonthlyAnalysis";
-
+import Header from "../components/Header";
 export default function TradesPage() {
   return (
     <div className="min-h-screen bg-slate-950 text-white p-6 space-y-6">
-      <h1 className="text-3xl font-bold">
-        Trading Journal
-      </h1>
+    
+     <Header />
+
 
       <CSVImport />
 
