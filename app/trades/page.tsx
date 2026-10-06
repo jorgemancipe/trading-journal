@@ -9,7 +9,8 @@ import CalendarHeatmap from "./CalendarHeatmap";
 import TradeCountByDate from "./TradeCountByDate";
 import SessionAnalysis from "./SessionAnalysis";
 import TradeHistory from "./TradeHistory";
-import EquityChart from "./EquityChart(ren)";
+import EquityChart from "./EquityChart";
+
 
 export default function TradesPage() {
   return (
@@ -32,11 +33,14 @@ export default function TradesPage() {
 
       <TradeCountByDate />
 
-      <SessionAnalysis />
+      <SessionAnalysis />    
 
       <TradeHistory />
 
       <EquityChart />
+
+      <TradeCountByDate />
+
     
 
     </div>
