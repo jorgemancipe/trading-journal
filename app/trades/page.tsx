@@ -12,6 +12,7 @@ import TradeHistory from "./TradeHistory";
 import EquityChart from "./EquityChart";
 import MonthlyAnalysis from "./MonthlyAnalysis";
 import Header from "../components/Header";
+import CollapsibleSection from "../components/CollapsibleSection";
 export default function TradesPage() {
   return (
     <div className="min-h-screen bg-slate-950 text-white p-6 space-y-6">
@@ -38,9 +39,17 @@ export default function TradesPage() {
 
 <TradeHistory />  
 
-<CSVImport />
+<CollapsibleSection
+  title="Trade Import Tools"
+>
+  <CSVImport />
+</CollapsibleSection>
 
-<TradesClient />
+<CollapsibleSection
+  title="Manual Trade Entry"
+>
+  <TradesClient />
+</CollapsibleSection>
     </div>
   );
 }
