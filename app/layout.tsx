@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import "./globals.css";
 
-import NavBar from "./components/NavBar";
+import Sidebar from "./components/Sidebar";
 import { TradesProvider } from "./context/TradesContext";
 
 export const metadata: Metadata = {
@@ -18,11 +18,15 @@ export default function RootLayout({
     <html lang="en">
       <body className="min-h-screen bg-[#070b12] text-slate-200 antialiased">
         <TradesProvider>
-          <NavBar />
-          <main>{children}</main>
+          <div className="flex min-h-screen">
+            <Sidebar />
+
+            <main className="min-w-0 flex-1">
+              {children}
+            </main>
+          </div>
         </TradesProvider>
       </body>
     </html>
   );
 }
-``
