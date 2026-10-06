@@ -10,7 +10,7 @@ import TradeCountByDate from "./TradeCountByDate";
 import SessionAnalysis from "./SessionAnalysis";
 import TradeHistory from "./TradeHistory";
 import EquityChart from "./EquityChart";
-
+import MonthlyAnalysis from "./MonthlyAnalysis";
 
 export default function TradesPage() {
   return (
@@ -41,7 +41,7 @@ export default function TradesPage() {
 
       <TradeCountByDate />
 
-    
+      <MonthlyAnalysis />
 
     </div>
   );
