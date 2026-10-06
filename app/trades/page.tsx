@@ -18,13 +18,6 @@ export default function TradesPage() {
     
      <Header />
 
-    <div className="grid grid-cols-1 xl:grid-cols-2 gap-6"></div>
-      <CSVImport />
-
-      <TradesClient />
-
-      <RiskPanel />
-
     <RiskPanel />
 
 <div className="grid grid-cols-1 xl:grid-cols-2 gap-6">
@@ -44,7 +37,10 @@ export default function TradesPage() {
 <TradeCountByDate />
 
 <TradeHistory />  
-      
+
+<CSVImport />
+
+<TradesClient />
     </div>
   );
 }
