@@ -211,6 +211,10 @@ export default function RiskPanel() {
   profitTarget > 0
     ? (netPnL / profitTarget) * 100
     : 0;
+    const targetRemaining = Math.max(
+  profitTarget - netPnL,
+   0
+    );
     let greenDays = 0;
     let redDays = 0;
 
@@ -246,6 +250,7 @@ export default function RiskPanel() {
       shortWinRate, 
       longTrades,
       profitTargetProgress,
+      targetRemaining,
       shortTrades,
       longPnL,
       shortPnL,
@@ -358,6 +363,11 @@ export default function RiskPanel() {
           label="Target Progress"
           value={`${stats.profitTargetProgress.toFixed(1)}%`}
         />
+        <Metric
+          label="Target Remaining"
+          value={`$${stats.targetRemaining.toFixed(2)}`}
+        />
+
       </div>
 
       <div className="grid grid-cols-2 md:grid-cols-5 gap-4">
