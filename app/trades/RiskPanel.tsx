@@ -359,15 +359,43 @@ export default function RiskPanel() {
           label="Recovery Factor"
           value={stats.recoveryFactor.toFixed(2)}
         />
-        <Metric
-          label="Target Progress"
-          value={`${stats.profitTargetProgress.toFixed(1)}%`}
-        />
-        <Metric
-          label="Target Remaining"
-          value={`$${stats.targetRemaining.toFixed(2)}`}
-        />
+        <div className="col-span-2 md:col-span-6 bg-slate-800 p-5 rounded-xl">
+  <div className="flex items-center justify-between mb-3">
+    <div>
+      <div className="text-xs text-gray-400">
+        Profit Target Progress
+      </div>
 
+      <div className="text-xl font-bold mt-1">
+        ${stats.netPnL.toFixed(2)} / ${profitTarget.toFixed(2)}
+      </div>
+    </div>
+
+    <div className="text-right">
+      <div className="text-2xl font-bold text-emerald-400">
+        {stats.profitTargetProgress.toFixed(1)}%
+      </div>
+
+      <div className="text-xs text-gray-400">
+        {stats.targetRemaining > 0
+          ? `$${stats.targetRemaining.toFixed(2)} remaining`
+          : "Target Reached"}
+      </div>
+    </div>
+  </div>
+
+  <div className="w-full h-4 bg-slate-700 rounded-full overflow-hidden">
+    <div
+      className="h-full bg-emerald-500 rounded-full transition-all duration-500"
+      style={{
+        width: `${Math.min(
+          Math.max(stats.profitTargetProgress, 0),
+          100
+        )}%`,
+      }}
+    />
+  </div>
+</div>
       </div>
 
       <div className="grid grid-cols-2 md:grid-cols-5 gap-4">
