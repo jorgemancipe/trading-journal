@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState, useEffect } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useTrades } from "../context/TradesContext";
 
 export default function RiskPanel() {
@@ -10,20 +10,35 @@ export default function RiskPanel() {
   const [maxDDLimit, setMaxDDLimit] = useState(-2000);
   const [dailyLimit, setDailyLimit] = useState(-1000);
 
-  function n(v: any) {
-    const x = Number(v);
-    return Number.isFinite(x) ? x : 0;
+  function n(value: any) {
+    const number = Number(value);
+    return Number.isFinite(number) ? number : 0;
+  }
+
+  function formatCurrency(value: number) {
+    return new Intl.NumberFormat("en-US", {
+      style: "currency",
+      currency: "USD",
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2,
+    }).format(value);
   }
 
   useEffect(() => {
     const saved = localStorage.getItem("riskSettings");
 
-    if (saved) {
-      const s = JSON.parse(saved);
+    if (!saved) {
+      return;
+    }
 
-      setProfitTarget(s.profitTarget ?? 5000);
-      setMaxDDLimit(s.maxDD ?? -2000);
-      setDailyLimit(s.dailyLimit ?? -1000);
+    try {
+      const settings = JSON.parse(saved);
+
+      setProfitTarget(settings.profitTarget ?? 5000);
+      setMaxDDLimit(settings.maxDD ?? -2000);
+      setDailyLimit(settings.dailyLimit ?? -1000);
+    } catch {
+      localStorage.removeItem("riskSettings");
     }
   }, []);
 
@@ -42,35 +57,25 @@ export default function RiskPanel() {
 
   const stats = useMemo(() => {
     let netPnL = 0;
-
     let grossWins = 0;
     let grossLosses = 0;
-
     let wins = 0;
     let losses = 0;
-
     let largestWinner = 0;
     let largestLoser = 0;
-
     let equity = 0;
     let peak = 0;
     let drawdown = 0;
-
     let totalR = 0;
     let rTrades = 0;
-
     let longTrades = 0;
     let shortTrades = 0;
-
     let longWins = 0;
     let shortWins = 0;
-
     let longPnL = 0;
     let shortPnL = 0;
-
     let currentWinStreak = 0;
     let currentLossStreak = 0;
-
     let bestWinStreak = 0;
     let worstLossStreak = 0;
 
@@ -78,156 +83,124 @@ export default function RiskPanel() {
 
     const orderedTrades = [...(trades || [])].sort(
       (a: any, b: any) =>
-        new Date(a.date).getTime() -
-        new Date(b.date).getTime()
+        new Date(a.date).getTime() - new Date(b.date).getTime()
     );
 
-    for (const t of orderedTrades) {
-      const p = n(t.profit);
+    for (const trade of orderedTrades) {
+      const profit = n(trade.profit);
 
-      netPnL += p;
-
-      equity += p;
+      netPnL += profit;
+      equity += profit;
       peak = Math.max(peak, equity);
       drawdown = Math.max(drawdown, peak - equity);
 
-      largestWinner = Math.max(largestWinner, p);
-      largestLoser = Math.min(largestLoser, p);
+      largestWinner = Math.max(largestWinner, profit);
+      largestLoser = Math.min(largestLoser, profit);
 
-      if (p > 0) {
+      if (profit > 0) {
         wins++;
-        grossWins += p;
-
+        grossWins += profit;
         currentWinStreak++;
         currentLossStreak = 0;
-
-        bestWinStreak = Math.max(
-          bestWinStreak,
-          currentWinStreak
-        );
+        bestWinStreak = Math.max(bestWinStreak, currentWinStreak);
       }
 
-      if (p < 0) {
+      if (profit < 0) {
         losses++;
-        grossLosses += Math.abs(p);
-
+        grossLosses += Math.abs(profit);
         currentLossStreak++;
         currentWinStreak = 0;
-
         worstLossStreak = Math.max(
           worstLossStreak,
           currentLossStreak
         );
       }
 
-      const risk = n(t.risk);
+      const risk = n(trade.risk);
 
       if (risk > 0) {
-        totalR += p / risk;
+        totalR += profit / risk;
         rTrades++;
       }
 
       const side = String(
-        t.direction || t.side || ""
+        trade.direction || trade.side || ""
       ).toLowerCase();
 
-      if (
-  side.includes("long") ||
-  side.includes("buy")
-) {
-  longTrades++;
-  longPnL += p;
+      if (side.includes("long") || side.includes("buy")) {
+        longTrades++;
+        longPnL += profit;
 
-  if (p > 0) {
-    longWins++;
-  }
-}
+        if (profit > 0) {
+          longWins++;
+        }
+      }
 
+      if (side.includes("short") || side.includes("sell")) {
+        shortTrades++;
+        shortPnL += profit;
 
-      if (
-  side.includes("short") ||
-  side.includes("sell")
-) {
-  shortTrades++;
-  shortPnL += p;
-
-  if (p > 0) {
-    shortWins++;
-  }
-}
-      
+        if (profit > 0) {
+          shortWins++;
+        }
+      }
 
       const day =
-        typeof t.date === "string"
-          ? t.date.slice(0, 10)
+        typeof trade.date === "string"
+          ? trade.date.slice(0, 10)
           : "";
 
       if (day) {
-        daily[day] = (daily[day] || 0) + p;
+        daily[day] = (daily[day] || 0) + profit;
       }
     }
 
     const totalTrades = wins + losses;
 
     const winRate =
-      totalTrades > 0
-        ? (wins / totalTrades) * 100
-        : 0;
+      totalTrades > 0 ? (wins / totalTrades) * 100 : 0;
+
     const longWinRate =
-  longTrades > 0
-    ? (longWins / longTrades) * 100
-    : 0;
+      longTrades > 0 ? (longWins / longTrades) * 100 : 0;
 
     const shortWinRate =
-  shortTrades > 0
-    ? (shortWins / shortTrades) * 100
-    : 0;  
-    const avgWinner =
-      wins > 0 ? grossWins / wins : 0;
+      shortTrades > 0 ? (shortWins / shortTrades) * 100 : 0;
 
-    const avgLoser =
-      losses > 0 ? grossLosses / losses : 0;
+    const avgWinner = wins > 0 ? grossWins / wins : 0;
+
+    const avgLoser = losses > 0 ? grossLosses / losses : 0;
 
     const profitFactor =
-      grossLosses > 0
-        ? grossWins / grossLosses
-        : 0;
+      grossLosses > 0 ? grossWins / grossLosses : 0;
 
     const expectancy =
-      totalTrades > 0
-        ? netPnL / totalTrades
-        : 0;
+      totalTrades > 0 ? netPnL / totalTrades : 0;
 
-    const avgR =
-      rTrades > 0
-        ? totalR / rTrades
-        : 0;
+    const avgR = rTrades > 0 ? totalR / rTrades : 0;
 
     const recoveryFactor =
-      drawdown > 0
-        ? netPnL / drawdown
-        : 0;
-      const profitTargetProgress =
-  profitTarget > 0
-    ? (netPnL / profitTarget) * 100
-    : 0;
+      drawdown > 0 ? netPnL / drawdown : 0;
+
+    const profitTargetProgress =
+      profitTarget > 0 ? (netPnL / profitTarget) * 100 : 0;
+
     const targetRemaining = Math.max(
-  profitTarget - netPnL,
-   0
+      profitTarget - netPnL,
+      0
     );
+
     let greenDays = 0;
     let redDays = 0;
 
-    Object.values(daily).forEach((v) => {
-      if (v >= 0) {
+    Object.values(daily).forEach((value) => {
+      if (value >= 0) {
         greenDays++;
       } else {
         redDays++;
       }
     });
 
-    const today =
-      new Date().toISOString().slice(0, 10);
+    const today = new Date().toISOString().slice(0, 10);
 
     return {
       netPnL,
@@ -247,16 +220,52 @@ export default function RiskPanel() {
       greenDays,
       redDays,
       longWinRate,
-      shortWinRate, 
+      shortWinRate,
       longTrades,
-      profitTargetProgress,
-      targetRemaining,
       shortTrades,
       longPnL,
       shortPnL,
+      profitTargetProgress,
+      targetRemaining,
       todayPnL: daily[today] || 0,
     };
-  }, [trades]);
+  }, [trades, profitTarget]);
+
+  const dailyLimitAmount = Math.abs(dailyLimit);
+  const todayLoss = Math.max(-stats.todayPnL, 0);
+
+  const dailyLossUsed =
+    dailyLimitAmount > 0
+      ? (todayLoss / dailyLimitAmount) * 100
+      : 0;
+
+  const dailyLossRemaining = Math.max(
+    dailyLimitAmount - todayLoss,
+    0
+  );
+
+  const dailyLossBarWidth = Math.min(
+    Math.max(dailyLossUsed, 0),
+    100
+  );
+
+  const dailyLossColor =
+    dailyLossUsed >= 100
+      ? "bg-red-500"
+      : dailyLossUsed >= 80
+        ? "bg-orange-500"
+        : dailyLossUsed >= 50
+          ? "bg-yellow-400"
+          : "bg-emerald-500";
+
+  const dailyLossTextColor =
+    dailyLossUsed >= 100
+      ? "text-red-400"
+      : dailyLossUsed >= 80
+        ? "text-orange-400"
+        : dailyLossUsed >= 50
+          ? "text-yellow-400"
+          : "text-emerald-400";
 
   function Metric({
     label,
@@ -266,73 +275,72 @@ export default function RiskPanel() {
     value: string;
   }) {
     return (
-      <div className="bg-slate-800 p-4 rounded-xl">
-        <div className="text-xs text-gray-400">
-          {label}
-        </div>
+      <div className="rounded-xl bg-slate-800 p-4">
+        <div className="text-xs text-gray-400">{label}</div>
 
-        <div className="text-xl font-bold">
-          {value}
-        </div>
+        <div className="text-xl font-bold">{value}</div>
       </div>
     );
   }
 
   return (
-    <div className="bg-slate-900 text-white p-6 rounded-xl space-y-6">
-
+    <div className="space-y-6 rounded-xl bg-slate-900 p-6 text-white">
       <h2 className="text-xl font-bold">
         Professional Risk Analytics
       </h2>
 
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-
+      <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
         <div>
-          <label>Profit Target</label>
+          <label htmlFor="profit-target">Profit Target</label>
 
           <input
+            id="profit-target"
             type="number"
             value={profitTarget}
-            onChange={(e) =>
-              setProfitTarget(Number(e.target.value))
+            onChange={(event) =>
+              setProfitTarget(Number(event.target.value))
             }
-            className="w-full bg-slate-800 p-2 rounded mt-1"
+            className="mt-1 w-full rounded bg-slate-800 p-2"
           />
         </div>
 
         <div>
-          <label>Max Drawdown Limit</label>
+          <label htmlFor="max-drawdown-limit">
+            Max Drawdown Limit
+          </label>
 
           <input
+            id="max-drawdown-limit"
             type="number"
             value={maxDDLimit}
-            onChange={(e) =>
-              setMaxDDLimit(Number(e.target.value))
+            onChange={(event) =>
+              setMaxDDLimit(Number(event.target.value))
             }
-            className="w-full bg-slate-800 p-2 rounded mt-1"
+            className="mt-1 w-full rounded bg-slate-800 p-2"
           />
         </div>
 
         <div>
-          <label>Daily Loss Limit</label>
+          <label htmlFor="daily-loss-limit">
+            Daily Loss Limit
+          </label>
 
           <input
+            id="daily-loss-limit"
             type="number"
             value={dailyLimit}
-            onChange={(e) =>
-              setDailyLimit(Number(e.target.value))
+            onChange={(event) =>
+              setDailyLimit(Number(event.target.value))
             }
-            className="w-full bg-slate-800 p-2 rounded mt-1"
+            className="mt-1 w-full rounded bg-slate-800 p-2"
           />
         </div>
-
       </div>
 
-      <div className="grid grid-cols-2 md:grid-cols-6 gap-4">
-
+      <div className="grid grid-cols-2 gap-4 md:grid-cols-6">
         <Metric
           label="Net P&L"
-          value={stats.netPnL.toFixed(2)}
+          value={formatCurrency(stats.netPnL)}
         />
 
         <Metric
@@ -347,7 +355,7 @@ export default function RiskPanel() {
 
         <Metric
           label="Expectancy"
-          value={stats.expectancy.toFixed(2)}
+          value={formatCurrency(stats.expectancy)}
         />
 
         <Metric
@@ -359,76 +367,135 @@ export default function RiskPanel() {
           label="Recovery Factor"
           value={stats.recoveryFactor.toFixed(2)}
         />
-        <div className="col-span-2 md:col-span-6 bg-slate-800 p-5 rounded-xl">
-  <div className="flex items-center justify-between mb-3">
-    <div>
-      <div className="text-xs text-gray-400">
-        Profit Target Progress
+
+        <div className="col-span-2 rounded-xl bg-slate-800 p-5 md:col-span-6">
+          <div className="mb-3 flex items-center justify-between gap-4">
+            <div>
+              <div className="text-xs text-gray-400">
+                Profit Target Progress
+              </div>
+
+              <div className="mt-1 text-xl font-bold">
+                {formatCurrency(stats.netPnL)} /{" "}
+                {formatCurrency(profitTarget)}
+              </div>
+            </div>
+
+            <div className="text-right">
+              <div className="text-2xl font-bold text-emerald-400">
+                {stats.profitTargetProgress.toFixed(1)}%
+              </div>
+
+              <div className="text-xs text-gray-400">
+                {stats.targetRemaining > 0
+                  ? `${formatCurrency(
+                      stats.targetRemaining
+                    )} remaining`
+                  : "Target Reached"}
+              </div>
+            </div>
+          </div>
+
+          <div className="h-4 w-full overflow-hidden rounded-full bg-slate-700">
+            <div
+              className="h-full rounded-full bg-emerald-500 transition-all duration-500"
+              style={{
+                width: `${Math.min(
+                  Math.max(stats.profitTargetProgress, 0),
+                  100
+                )}%`,
+              }}
+            />
+          </div>
+        </div>
+
+        <div className="col-span-2 rounded-xl bg-slate-800 p-5 md:col-span-6">
+          <div className="mb-3 flex items-center justify-between gap-4">
+            <div>
+              <div className="text-xs text-gray-400">
+                Daily Loss Limit
+              </div>
+
+              <div
+                className={`mt-1 text-xl font-bold ${
+                  stats.todayPnL < 0
+                    ? "text-red-400"
+                    : stats.todayPnL > 0
+                      ? "text-emerald-400"
+                      : "text-white"
+                }`}
+              >
+                Today: {formatCurrency(stats.todayPnL)}
+              </div>
+
+              <div className="mt-1 text-xs text-gray-400">
+                Limit: {formatCurrency(-dailyLimitAmount)}
+              </div>
+            </div>
+
+            <div className="text-right">
+              <div
+                className={`text-2xl font-bold ${dailyLossTextColor}`}
+              >
+                {dailyLossUsed.toFixed(1)}%
+              </div>
+
+              <div className="text-xs text-gray-400">
+                {dailyLossUsed >= 100
+                  ? "Daily Limit Reached"
+                  : `${formatCurrency(
+                      dailyLossRemaining
+                    )} remaining`}
+              </div>
+            </div>
+          </div>
+
+          <div className="h-4 w-full overflow-hidden rounded-full bg-slate-700">
+            <div
+              className={`h-full rounded-full transition-all duration-500 ${dailyLossColor}`}
+              style={{
+                width: `${dailyLossBarWidth}%`,
+              }}
+            />
+          </div>
+
+          <div className="mt-2 flex justify-between text-xs text-slate-500">
+            <span>Safe</span>
+            <span>50%</span>
+            <span>80%</span>
+            <span>Limit</span>
+          </div>
+        </div>
       </div>
 
-      <div className="text-xl font-bold mt-1">
-        ${stats.netPnL.toFixed(2)} / ${profitTarget.toFixed(2)}
-      </div>
-    </div>
-
-    <div className="text-right">
-      <div className="text-2xl font-bold text-emerald-400">
-        {stats.profitTargetProgress.toFixed(1)}%
-      </div>
-
-      <div className="text-xs text-gray-400">
-        {stats.targetRemaining > 0
-          ? `$${stats.targetRemaining.toFixed(2)} remaining`
-          : "Target Reached"}
-      </div>
-    </div>
-  </div>
-
-  <div className="w-full h-4 bg-slate-700 rounded-full overflow-hidden">
-    <div
-      className="h-full bg-emerald-500 rounded-full transition-all duration-500"
-      style={{
-        width: `${Math.min(
-          Math.max(stats.profitTargetProgress, 0),
-          100
-        )}%`,
-      }}
-    />
-  </div>
-</div>
-      </div>
-
-      <div className="grid grid-cols-2 md:grid-cols-5 gap-4">
-
+      <div className="grid grid-cols-2 gap-4 md:grid-cols-5">
         <Metric
           label="Largest Winner"
-          value={stats.largestWinner.toFixed(2)}
+          value={formatCurrency(stats.largestWinner)}
         />
 
         <Metric
           label="Largest Loser"
-          value={stats.largestLoser.toFixed(2)}
+          value={formatCurrency(stats.largestLoser)}
         />
 
         <Metric
           label="Max Drawdown"
-          value={stats.drawdown.toFixed(2)}
+          value={formatCurrency(stats.drawdown)}
         />
 
         <Metric
           label="Avg Winner"
-          value={stats.avgWinner.toFixed(2)}
+          value={formatCurrency(stats.avgWinner)}
         />
 
         <Metric
           label="Avg Loser"
-          value={stats.avgLoser.toFixed(2)}
+          value={formatCurrency(stats.avgLoser)}
         />
-
       </div>
 
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-
+      <div className="grid grid-cols-2 gap-4 md:grid-cols-4">
         <Metric
           label="Best Win Streak"
           value={String(stats.bestWinStreak)}
@@ -440,31 +507,27 @@ export default function RiskPanel() {
         />
 
         <Metric
-  label="Long Win Rate"
-  value={`${stats.longWinRate.toFixed(1)}%`}
-/>
+          label="Long Win Rate"
+          value={`${stats.longWinRate.toFixed(1)}%`}
+        />
 
-<Metric
-  label="Short Win Rate"
-  value={`${stats.shortWinRate.toFixed(1)}%`}
-/>
+        <Metric
+          label="Short Win Rate"
+          value={`${stats.shortWinRate.toFixed(1)}%`}
+        />
 
-<Metric
-  label="Long P&L"
-  value={stats.longPnL.toFixed(2)}
-/>
+        <Metric
+          label="Long P&L"
+          value={formatCurrency(stats.longPnL)}
+        />
 
-<Metric
-  label="Short P&L"
-  value={stats.shortPnL.toFixed(2)}
-/>
-
-        
-
+        <Metric
+          label="Short P&L"
+          value={formatCurrency(stats.shortPnL)}
+        />
       </div>
 
-      <div className="grid grid-cols-2 md:grid-cols-2 gap-4">
-
+      <div className="grid grid-cols-2 gap-4">
         <Metric
           label="Green Days"
           value={String(stats.greenDays)}
@@ -474,9 +537,7 @@ export default function RiskPanel() {
           label="Red Days"
           value={String(stats.redDays)}
         />
-
       </div>
-
     </div>
   );
 }
