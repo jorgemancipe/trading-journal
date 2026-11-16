@@ -63,23 +63,19 @@ export default function Sidebar() {
           Journal
         </Link>
 
-        <div className="my-4 border-t border-slate-800" />
-
-        <button
-          type="button"
-          disabled
-          className={disabledClass}
+        <Link
+          href="/analytics"
+          className={linkClass("/analytics")}
         >
           Analytics
-        </button>
+        </Link>
 
-        <button
-          type="button"
-          disabled
-          className={disabledClass}
+        <Link
+          href="/playbooks"
+          className={linkClass("/playbooks")}
         >
           Playbooks
-        </button>
+        </Link>
       </nav>
 
       <div className="border-t border-slate-800 p-4">
