@@ -7,61 +7,104 @@ export default function Sidebar() {
   const pathname = usePathname();
 
   const linkClass = (href: string) =>
-    `block w-full text-left px-4 py-3 rounded-lg transition-colors ${
+    [
+      "block w-full rounded-xl px-4 py-3 text-left text-sm font-medium",
+      "transition-colors",
       pathname === href
-        ? "bg-slate-800 text-white"
-        : "text-white hover:bg-slate-800"
-    }`;
+        ? "bg-emerald-400 text-slate-950"
+        : "text-slate-300 hover:bg-slate-800 hover:text-white",
+    ].join(" ");
+
+  const disabledClass =
+    "w-full rounded-xl px-4 py-3 text-left text-sm font-medium text-slate-600 cursor-default";
 
   return (
-    <aside className="w-64 bg-slate-900 border-r border-slate-800 min-h-screen text-white">
-      <div className="p-6">
-        <h1 className="text-2xl font-bold text-emerald-400">
-          EdgeLog
-        </h1>
+    <aside className="sticky top-0 flex h-screen w-64 shrink-0 flex-col border-r border-slate-800 bg-[#0a0f18] text-white">
+      <div className="border-b border-slate-800 p-6">
+        <div className="flex items-center gap-3">
+          <div className="grid h-10 w-10 place-items-center rounded-xl bg-emerald-400 font-black text-slate-950">
+            E
+          </div>
 
-        <p className="text-xs text-slate-400 mt-1">
-          Trading Journal
-        </p>
+          <div>
+            <h1 className="text-xl font-bold text-white">
+              EdgeLog
+            </h1>
+
+            <p className="text-xs uppercase tracking-wider text-slate-500">
+              Trading Journal
+            </p>
+          </div>
+        </div>
       </div>
 
-      <nav className="px-4 space-y-2">
-        <Link href="/dashboard" className={linkClass("/dashboard")}>
+      <nav
+        className="flex-1 space-y-1 p-4"
+        aria-label="Primary navigation"
+      >
+        <Link
+          href="/dashboard"
+          className={linkClass("/dashboard")}
+        >
           Dashboard
         </Link>
 
-        <Link href="/trades" className={linkClass("/trades")}>
+        <Link
+          href="/trades"
+          className={linkClass("/trades")}
+        >
           Trades
         </Link>
 
-        <button
-          type="button"
-          className="w-full text-left px-4 py-3 rounded-lg text-slate-400 cursor-default"
+        <Link
+          href="/journal"
+          className={linkClass("/journal")}
         >
           Journal
-        </button>
+        </Link>
+
+        <div className="my-4 border-t border-slate-800" />
 
         <button
           type="button"
-          className="w-full text-left px-4 py-3 rounded-lg text-slate-400 cursor-default"
+          disabled
+          className={disabledClass}
         >
           Analytics
         </button>
 
         <button
           type="button"
-          className="w-full text-left px-4 py-3 rounded-lg text-slate-400 cursor-default"
+          disabled
+          className={disabledClass}
         >
           Playbooks
         </button>
+      </nav>
 
+      <div className="border-t border-slate-800 p-4">
         <button
           type="button"
-          className="w-full text-left px-4 py-3 rounded-lg text-slate-400 cursor-default"
+          disabled
+          className={disabledClass}
         >
           Settings
         </button>
-      </nav>
+
+        <div className="mt-4 rounded-xl border border-slate-800 bg-slate-900 p-4">
+          <div className="text-xs uppercase tracking-wider text-slate-500">
+            EdgeLog
+          </div>
+
+          <div className="mt-1 text-sm font-medium text-white">
+            Local Development
+          </div>
+
+          <p className="mt-2 text-xs leading-5 text-slate-500">
+            Authentication and cloud storage will be added later.
+          </p>
+        </div>
+      </div>
     </aside>
   );
 }
