@@ -4,6 +4,20 @@ import {
   type NextRequest,
 } from "next/server";
 
+const protectedRoutes = [
+  "/dashboard",
+  "/trades",
+  "/journal",
+  "/analytics",
+  "/playbooks",
+  "/settings",
+];
+
+const authRoutes = [
+  "/login",
+  "/register",
+];
+
 export async function updateSession(
   request: NextRequest
 ) {
@@ -37,7 +51,11 @@ export async function updateSession(
             });
 
           cookiesToSet.forEach(
-            ({ name, value, options }) => {
+            ({
+              name,
+              value,
+              options,
+            }) => {
               supabaseResponse.cookies.set(
                 name,
                 value,
@@ -59,7 +77,49 @@ export async function updateSession(
     }
   );
 
-  await supabase.auth.getClaims();
+  const { data } =
+    await supabase.auth.getClaims();
+
+  const user = data?.claims;
+
+  const pathname =
+    request.nextUrl.pathname;
+
+  const isProtectedRoute =
+    protectedRoutes.some(
+      (route) =>
+        pathname === route ||
+        pathname.startsWith(
+          `${route}/`
+        )
+    );
+
+  const isAuthRoute =
+    authRoutes.some(
+      (route) =>
+        pathname === route ||
+        pathname.startsWith(
+          `${route}/`
+        )
+    );
+
+  if (!user && isProtectedRoute) {
+    const url =
+      request.nextUrl.clone();
+
+    url.pathname = "/login";
+
+    return NextResponse.redirect(url);
+  }
+
+  if (user && isAuthRoute) {
+    const url =
+      request.nextUrl.clone();
+
+    url.pathname = "/dashboard";
+
+    return NextResponse.redirect(url);
+  }
 
   return supabaseResponse;
 }
