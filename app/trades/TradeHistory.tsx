@@ -377,7 +377,7 @@ export default function TradeHistory() {
     const csv = [headers, ...rows]
       .map((row) =>
         row
-          .map((value) => `"${String(value).replace(/"/g, '""')}"`)
+          .map((value: unknown) => `"${String(value).replace(/"/g, '""')}"`)
           .join(",")
       )
       .join("\n");
