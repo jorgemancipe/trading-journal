@@ -3,6 +3,8 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 
+import SignOutButton from "./SignOutButton";
+
 const navigation = [
   {
     name: "Dashboard",
@@ -83,7 +85,9 @@ export default function Sidebar() {
             href={item.href}
             className={linkClass(item.href)}
             aria-current={
-              isActive(item.href) ? "page" : undefined
+              isActive(item.href)
+                ? "page"
+                : undefined
             }
           >
             {item.name}
@@ -91,7 +95,9 @@ export default function Sidebar() {
         ))}
       </nav>
 
-      <div className="mt-auto border-t border-slate-800 p-4">
+      <div className="mt-auto space-y-3 border-t border-slate-800 p-4">
+        <SignOutButton />
+
         <div className="rounded-xl border border-slate-800 bg-slate-900 p-4">
           <div className="text-xs uppercase tracking-wider text-slate-500">
             EdgeLog
@@ -102,7 +108,9 @@ export default function Sidebar() {
           </div>
 
           <p className="mt-2 text-xs leading-5 text-slate-500">
-            Authentication and cloud storage will be added later.
+            Authentication connected.
+            Trading data is still stored
+            locally during migration.
           </p>
         </div>
       </div>
