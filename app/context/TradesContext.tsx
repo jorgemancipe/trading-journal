@@ -296,6 +296,12 @@ export function TradesProvider({
         }
       }
 
+      // A newer state change started while this request was running.
+      // Stop this older sync before it can delete rows from the newer snapshot.
+      if (sequence !== syncSequence.current) {
+        return;
+      }
+
       const { data: existingRows, error: existingError } = await supabase
         .from("trades")
         .select("id, source_key");
@@ -311,6 +317,11 @@ export function TradesProvider({
       const idsToDelete = (existingRows || [])
         .filter((row) => !row.source_key || !desiredKeys.has(row.source_key))
         .map((row) => row.id);
+
+      // Check again immediately before the destructive step.
+      if (sequence !== syncSequence.current) {
+        return;
+      }
 
       if (idsToDelete.length > 0) {
         const { error: deleteError } = await supabase
