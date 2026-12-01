@@ -12,6 +12,7 @@ const protectedRoutes = [
   "/playbooks",
   "/settings",
   "/cloud-test",
+  "/migrate",
 ];
 
 const authRoutes = [
