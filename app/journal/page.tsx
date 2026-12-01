@@ -1,77 +1,255 @@
 "use client";
 
-import { useState } from "react";
+import { useCallback, useEffect, useState } from "react";
+import { createClient } from "../../lib/supabase/client";
+
+type JournalEntry = {
+  id: string;
+  journal_date: string;
+  session_notes: string | null;
+  trading_focus: string | null;
+  mistakes: string | null;
+  lessons: string | null;
+};
+
+function todayLocalDate() {
+  const now = new Date();
+  const year = now.getFullYear();
+  const month = String(now.getMonth() + 1).padStart(2, "0");
+  const day = String(now.getDate()).padStart(2, "0");
+  return `${year}-${month}-${day}`;
+}
 
 export default function JournalPage() {
+  const [journalDate, setJournalDate] = useState(todayLocalDate);
   const [notes, setNotes] = useState("");
   const [focus, setFocus] = useState("");
   const [mistakes, setMistakes] = useState("");
   const [lessons, setLessons] = useState("");
+  const [entryId, setEntryId] = useState<string | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [status, setStatus] = useState("");
+  const [error, setError] = useState("");
+
+  const loadEntry = useCallback(async (date: string) => {
+    setLoading(true);
+    setStatus("");
+    setError("");
+
+    try {
+      const supabase = createClient();
+      const {
+        data: { user },
+        error: userError,
+      } = await supabase.auth.getUser();
+
+      if (userError || !user) {
+        throw userError || new Error("No authenticated user was found.");
+      }
+
+      const { data, error: loadError } = await supabase
+        .from("journal_entries")
+        .select(
+          "id, journal_date, session_notes, trading_focus, mistakes, lessons"
+        )
+        .eq("journal_date", date)
+        .maybeSingle();
+
+      if (loadError) throw loadError;
+
+      const entry = data as JournalEntry | null;
+
+      setEntryId(entry?.id || null);
+      setNotes(entry?.session_notes || "");
+      setFocus(entry?.trading_focus || "");
+      setMistakes(entry?.mistakes || "");
+      setLessons(entry?.lessons || "");
+
+      setStatus(
+        entry
+          ? "Saved journal loaded from Supabase."
+          : "No journal entry exists for this date yet."
+      );
+    } catch (loadFailure) {
+      console.error("Journal load failed:", loadFailure);
+      setEntryId(null);
+      setNotes("");
+      setFocus("");
+      setMistakes("");
+      setLessons("");
+      setError(
+        loadFailure instanceof Error
+          ? loadFailure.message
+          : "Journal load failed."
+      );
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadEntry(journalDate);
+  }, [journalDate, loadEntry]);
+
+  async function saveJournal() {
+    setSaving(true);
+    setStatus("");
+    setError("");
+
+    try {
+      const supabase = createClient();
+      const {
+        data: { user },
+        error: userError,
+      } = await supabase.auth.getUser();
+
+      if (userError || !user) {
+        throw userError || new Error("No authenticated user was found.");
+      }
+
+      const { data, error: saveError } = await supabase
+        .from("journal_entries")
+        .upsert(
+          {
+            user_id: user.id,
+            journal_date: journalDate,
+            session_notes: notes,
+            trading_focus: focus,
+            mistakes,
+            lessons,
+            updated_at: new Date().toISOString(),
+          },
+          {
+            onConflict: "user_id,journal_date",
+          }
+        )
+        .select(
+          "id, journal_date, session_notes, trading_focus, mistakes, lessons"
+        )
+        .single();
+
+      if (saveError) throw saveError;
+
+      const saved = data as JournalEntry;
+      setEntryId(saved.id);
+      setStatus("Journal saved to Supabase successfully.");
+    } catch (saveFailure) {
+      console.error("Journal save failed:", saveFailure);
+      setError(
+        saveFailure instanceof Error
+          ? saveFailure.message
+          : "Journal save failed."
+      );
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  const hasContent = Boolean(
+    notes.trim() || focus.trim() || mistakes.trim() || lessons.trim()
+  );
 
   return (
     <main className="min-h-screen bg-slate-950 p-6 text-white">
       <div className="mx-auto max-w-6xl space-y-6">
-        <div>
-          <h1 className="text-3xl font-bold">Trading Journal</h1>
+        <div className="flex flex-col gap-4 md:flex-row md:items-end md:justify-between">
+          <div>
+            <h1 className="text-3xl font-bold">Trading Journal</h1>
+            <p className="mt-1 text-slate-400">
+              Review your session, document mistakes, and reinforce your trading
+              process.
+            </p>
+          </div>
 
-          <p className="mt-1 text-slate-400">
-            Review your session, document mistakes, and reinforce your trading process.
-          </p>
+          <label className="block">
+            <span className="text-xs font-semibold uppercase tracking-wider text-slate-500">
+              Journal Date
+            </span>
+            <input
+              type="date"
+              value={journalDate}
+              onChange={(event) => setJournalDate(event.target.value)}
+              className="mt-2 rounded-xl border border-slate-700 bg-slate-900 px-4 py-3 text-sm text-white outline-none focus:border-emerald-500"
+            />
+          </label>
         </div>
 
-        <div className="grid grid-cols-1 gap-6 xl:grid-cols-2">
-          <JournalCard
-            title="Session Notes"
-            description="Record what happened during today's trading session."
-            value={notes}
-            onChange={setNotes}
-            placeholder="Market conditions, trades taken, observations..."
-          />
+        {loading ? (
+          <div className="rounded-xl border border-slate-800 bg-slate-900 p-4 text-sm text-slate-400">
+            Loading journal...
+          </div>
+        ) : (
+          <>
+            <div className="grid grid-cols-1 gap-6 xl:grid-cols-2">
+              <JournalCard
+                title="Session Notes"
+                description="Record what happened during this trading session."
+                value={notes}
+                onChange={setNotes}
+                placeholder="Market conditions, trades taken, observations..."
+              />
 
-          <JournalCard
-            title="Trading Focus"
-            description="What was your primary focus for the session?"
-            value={focus}
-            onChange={setFocus}
-            placeholder="Patience, entries, risk management, execution..."
-          />
+              <JournalCard
+                title="Trading Focus"
+                description="What was your primary focus for the session?"
+                value={focus}
+                onChange={setFocus}
+                placeholder="Patience, entries, risk management, execution..."
+              />
 
-          <JournalCard
-            title="Mistakes"
-            description="Document execution or discipline mistakes."
-            value={mistakes}
-            onChange={setMistakes}
-            placeholder="Overtrading, late entries, moving stops..."
-          />
+              <JournalCard
+                title="Mistakes"
+                description="Document execution or discipline mistakes."
+                value={mistakes}
+                onChange={setMistakes}
+                placeholder="Overtrading, late entries, moving stops..."
+              />
 
-          <JournalCard
-            title="Lessons & Improvements"
-            description="Define what you want to improve next session."
-            value={lessons}
-            onChange={setLessons}
-            placeholder="What worked? What should change tomorrow?"
-          />
-        </div>
-
-        <div className="rounded-2xl border border-slate-800 bg-slate-900 p-5">
-          <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-            <div>
-              <h2 className="font-semibold">Daily Review</h2>
-
-              <p className="mt-1 text-sm text-slate-400">
-                Journal persistence will be connected to your user account later.
-              </p>
+              <JournalCard
+                title="Lessons & Improvements"
+                description="Define what you want to improve next session."
+                value={lessons}
+                onChange={setLessons}
+                placeholder="What worked? What should change next session?"
+              />
             </div>
 
-            <button
-              type="button"
-              disabled
-              className="rounded-lg bg-emerald-400 px-5 py-2.5 font-semibold text-slate-950 opacity-50"
-            >
-              Save Journal
-            </button>
-          </div>
-        </div>
+            <section className="rounded-2xl border border-slate-800 bg-slate-900 p-5">
+              <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+                <div>
+                  <h2 className="font-semibold">Daily Review</h2>
+                  <p className="mt-1 text-sm text-slate-400">
+                    {entryId
+                      ? "This date already has a saved cloud journal. Saving again updates it."
+                      : "This date does not have a saved cloud journal yet."}
+                  </p>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={saveJournal}
+                  disabled={saving || !hasContent}
+                  className="rounded-lg bg-emerald-400 px-5 py-2.5 font-semibold text-slate-950 hover:bg-emerald-300 disabled:cursor-not-allowed disabled:opacity-40"
+                >
+                  {saving ? "Saving..." : entryId ? "Update Journal" : "Save Journal"}
+                </button>
+              </div>
+
+              {status && (
+                <div className="mt-4 rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-3 text-sm text-emerald-300">
+                  {status}
+                </div>
+              )}
+
+              {error && (
+                <div className="mt-4 rounded-xl border border-red-500/30 bg-red-500/10 p-3 text-sm text-red-300">
+                  {error}
+                </div>
+              )}
+            </section>
+          </>
+        )}
       </div>
     </main>
   );
@@ -93,10 +271,7 @@ function JournalCard({
   return (
     <section className="rounded-2xl border border-slate-800 bg-slate-900 p-5">
       <h2 className="text-lg font-semibold">{title}</h2>
-
-      <p className="mt-1 text-sm text-slate-400">
-        {description}
-      </p>
+      <p className="mt-1 text-sm text-slate-400">{description}</p>
 
       <textarea
         value={value}
