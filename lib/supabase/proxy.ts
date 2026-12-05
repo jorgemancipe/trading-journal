@@ -11,9 +11,7 @@ const protectedRoutes = [
   "/analytics",
   "/playbooks",
   "/settings",
-  "/cloud-test",
-  "/migrate",
-];
+  ];
 
 const authRoutes = [
   "/login",
