@@ -2,58 +2,94 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
+import { useEffect, useState } from "react";
 
+import { createClient } from "../../lib/supabase/client";
 import SignOutButton from "./SignOutButton";
 
 const navigation = [
-  {
-    name: "Dashboard",
-    href: "/dashboard",
-  },
-  {
-    name: "Trades",
-    href: "/trades",
-  },
-  {
-    name: "Journal",
-    href: "/journal",
-  },
-  {
-    name: "Analytics",
-    href: "/analytics",
-  },
-  {
-    name: "Playbooks",
-    href: "/playbooks",
-  },
-  {
-    name: "Settings",
-    href: "/settings",
-  },
+  { name: "Dashboard", href: "/dashboard" },
+  { name: "Trades", href: "/trades" },
+  { name: "Journal", href: "/journal" },
+  { name: "Analytics", href: "/analytics" },
+  { name: "Playbooks", href: "/playbooks" },
+  { name: "Settings", href: "/settings" },
 ];
 
 export default function Sidebar() {
   const pathname = usePathname();
+  const [email, setEmail] = useState("");
+  const [displayName, setDisplayName] = useState("");
+
+  useEffect(() => {
+    let cancelled = false;
+    const supabase = createClient();
+
+    async function loadUser() {
+      const {
+        data: { user },
+      } = await supabase.auth.getUser();
+
+      if (cancelled) return;
+
+      if (!user) {
+        setEmail("");
+        setDisplayName("");
+        return;
+      }
+
+      setEmail(user.email || "");
+
+      const metadata = user.user_metadata || {};
+      const candidate =
+        metadata.full_name ||
+        metadata.name ||
+        [metadata.first_name, metadata.last_name].filter(Boolean).join(" ");
+
+      setDisplayName(String(candidate || "").trim());
+    }
+
+    void loadUser();
+
+    const {
+      data: { subscription },
+    } = supabase.auth.onAuthStateChange((_event, session) => {
+      if (!session?.user) {
+        setEmail("");
+        setDisplayName("");
+        return;
+      }
+
+      setEmail(session.user.email || "");
+      const metadata = session.user.user_metadata || {};
+      const candidate =
+        metadata.full_name ||
+        metadata.name ||
+        [metadata.first_name, metadata.last_name].filter(Boolean).join(" ");
+      setDisplayName(String(candidate || "").trim());
+    });
+
+    return () => {
+      cancelled = true;
+      subscription.unsubscribe();
+    };
+  }, []);
 
   function isActive(href: string) {
-    return (
-      pathname === href ||
-      pathname.startsWith(`${href}/`)
-    );
+    return pathname === href || pathname.startsWith(`${href}/`);
   }
 
   function linkClass(href: string) {
-    const active = isActive(href);
-
     return [
-      "block w-full rounded-xl px-4 py-3",
-      "text-left text-sm font-medium",
+      "block w-full rounded-xl px-4 py-3 text-left text-sm font-medium",
       "transition-colors",
-      active
+      isActive(href)
         ? "bg-emerald-400 text-slate-950"
         : "text-slate-300 hover:bg-slate-800 hover:text-white",
     ].join(" ");
   }
+
+  const accountLabel = displayName || email || "Authenticated user";
 
   return (
     <aside className="sticky top-0 flex h-screen w-64 shrink-0 flex-col border-r border-slate-800 bg-[#0a0f18] text-white">
@@ -64,10 +100,7 @@ export default function Sidebar() {
           </div>
 
           <div>
-            <h1 className="text-xl font-bold text-white">
-              EdgeLog
-            </h1>
-
+            <h1 className="text-xl font-bold text-white">EdgeLog</h1>
             <p className="text-xs uppercase tracking-wider text-slate-500">
               Trading Journal
             </p>
@@ -75,20 +108,13 @@ export default function Sidebar() {
         </div>
       </div>
 
-      <nav
-        className="space-y-1 p-4"
-        aria-label="Primary navigation"
-      >
+      <nav className="space-y-1 p-4" aria-label="Primary navigation">
         {navigation.map((item) => (
           <Link
             key={item.href}
             href={item.href}
             className={linkClass(item.href)}
-            aria-current={
-              isActive(item.href)
-                ? "page"
-                : undefined
-            }
+            aria-current={isActive(item.href) ? "page" : undefined}
           >
             {item.name}
           </Link>
@@ -96,21 +122,31 @@ export default function Sidebar() {
       </nav>
 
       <div className="mt-auto space-y-3 border-t border-slate-800 p-4">
+        <div className="rounded-xl border border-emerald-500/20 bg-emerald-500/5 p-4">
+          <div className="text-xs font-semibold uppercase tracking-wider text-emerald-400">
+            Signed in as
+          </div>
+
+          <div className="mt-2 truncate text-sm font-semibold text-white" title={accountLabel}>
+            {accountLabel}
+          </div>
+
+          {displayName && email && (
+            <div className="mt-1 break-all text-xs text-slate-400">{email}</div>
+          )}
+
+          <div className="mt-3 inline-flex rounded-full bg-emerald-500/10 px-2.5 py-1 text-xs font-semibold text-emerald-400">
+            Cloud account
+          </div>
+        </div>
+
         <SignOutButton />
 
         <div className="rounded-xl border border-slate-800 bg-slate-900 p-4">
-          <div className="text-xs uppercase tracking-wider text-slate-500">
-            EdgeLog
-          </div>
-
-          <div className="mt-1 text-sm font-medium text-white">
-            Local Development
-          </div>
-
+          <div className="text-xs uppercase tracking-wider text-slate-500">EdgeLog</div>
+          <div className="mt-1 text-sm font-medium text-white">Cloud Development</div>
           <p className="mt-2 text-xs leading-5 text-slate-500">
-            Authentication connected.
-            Trading data is still stored
-            locally during migration.
+            Authentication connected. User data is isolated by account with cloud storage and local safety fallbacks.
           </p>
         </div>
       </div>

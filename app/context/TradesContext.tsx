@@ -173,41 +173,53 @@ export function TradesProvider({
   const [trades, setTradesState] = useState<Trade[]>([]);
   const [storageLoaded, setStorageLoaded] = useState(false);
   const syncSequence = useRef(0);
+  const activeLocalKey = useRef<string | null>(null);
 
   useEffect(() => {
     let cancelled = false;
+    const supabase = createClient();
 
-    async function loadTrades() {
-      let localTrades: Trade[] = [];
-
-      try {
-        const saved = localStorage.getItem("trades");
-
-        if (saved) {
-          const parsed = JSON.parse(saved);
-
-          if (Array.isArray(parsed)) {
-            localTrades = parsed;
-            setTradesState(parsed);
-
-            if (!localStorage.getItem("trades_precloud_backup")) {
-              localStorage.setItem("trades_precloud_backup", saved);
-            }
-          }
-        }
-      } catch (error) {
-        console.error("Failed to load local trade fallback:", error);
-      }
+    async function loadTradesForCurrentUser() {
+      setStorageLoaded(false);
 
       try {
-        const supabase = createClient();
         const {
           data: { user },
           error: userError,
         } = await supabase.auth.getUser();
 
-        if (userError || !user) {
-          throw userError || new Error("No authenticated user was found.");
+        if (!user) {
+  activeLocalKey.current = null;
+
+  if (!cancelled) {
+    setTradesState([]);
+    setStorageLoaded(true);
+  }
+
+  return;
+}
+
+if (userError) {
+  throw userError;
+}
+        const userLocalKey = `trades:${user.id}`;
+        const userBackupKey = `trades_precloud_backup:${user.id}`;
+        activeLocalKey.current = userLocalKey;
+
+        let userLocalFallback: Trade[] = [];
+
+        try {
+          const savedForUser = localStorage.getItem(userLocalKey);
+
+          if (savedForUser) {
+            const parsed = JSON.parse(savedForUser);
+
+            if (Array.isArray(parsed)) {
+              userLocalFallback = parsed;
+            }
+          }
+        } catch (localError) {
+          console.error("Failed to load the user-specific local fallback:", localError);
         }
 
         const { data, error } = await supabase
@@ -224,27 +236,43 @@ export function TradesProvider({
             cloudRowToTrade
           );
 
-          if (cloudTrades.length > 0) {
-            setTradesState(cloudTrades);
-            localStorage.setItem("trades", JSON.stringify(cloudTrades));
-            console.info(
-              `Loaded ${cloudTrades.length} trades from Supabase cloud storage.`
-            );
-          } else {
-            setTradesState(localTrades);
-            console.info(
-              "No cloud trades were found. EdgeLog is using the local fallback."
+          if (
+            !localStorage.getItem(userBackupKey) &&
+            userLocalFallback.length > 0
+          ) {
+            localStorage.setItem(
+              userBackupKey,
+              JSON.stringify(userLocalFallback)
             );
           }
+
+          setTradesState(cloudTrades);
+          localStorage.setItem(userLocalKey, JSON.stringify(cloudTrades));
+          console.info(
+            `Loaded ${cloudTrades.length} trades from Supabase cloud storage for the signed-in user.`
+          );
         }
       } catch (error) {
         console.error(
-          "Cloud trade loading failed. EdgeLog is using localStorage fallback:",
+          "Cloud trade loading failed. EdgeLog is using the signed-in user's local fallback:",
           error
         );
 
         if (!cancelled) {
-          setTradesState(localTrades);
+          const fallbackKey = activeLocalKey.current;
+          let fallbackTrades: Trade[] = [];
+
+          if (fallbackKey) {
+            try {
+              const saved = localStorage.getItem(fallbackKey);
+              const parsed = saved ? JSON.parse(saved) : [];
+              fallbackTrades = Array.isArray(parsed) ? parsed : [];
+            } catch (localError) {
+              console.error("Failed to read the user-specific fallback:", localError);
+            }
+          }
+
+          setTradesState(fallbackTrades);
         }
       } finally {
         if (!cancelled) {
@@ -253,20 +281,35 @@ export function TradesProvider({
       }
     }
 
-    loadTrades();
+    void loadTradesForCurrentUser();
 
+    const {
+  data: { subscription },
+} = supabase.auth.onAuthStateChange(
+  (_event, session) => {
+    if (!session?.user) {
+      activeLocalKey.current = null;
+      setTradesState([]);
+      setStorageLoaded(true);
+      return;
+    }
+
+    void loadTradesForCurrentUser();
+  }
+);
     return () => {
       cancelled = true;
+      subscription.unsubscribe();
     };
   }, []);
 
   useEffect(() => {
-    if (!storageLoaded) return;
+    if (!storageLoaded || !activeLocalKey.current) return;
 
     try {
-      localStorage.setItem("trades", JSON.stringify(trades));
+      localStorage.setItem(activeLocalKey.current, JSON.stringify(trades));
     } catch (error) {
-      console.error("Failed to save local trade backup:", error);
+      console.error("Failed to save the user-specific local backup:", error);
     }
   }, [trades, storageLoaded]);
 
@@ -359,7 +402,11 @@ export function TradesProvider({
     }
 
     setTradesState([]);
-    localStorage.removeItem("trades");
+
+    if (activeLocalKey.current) {
+      localStorage.removeItem(activeLocalKey.current);
+    }
+
     void syncCloudSnapshot([]);
   }
 
