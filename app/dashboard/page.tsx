@@ -2,210 +2,255 @@
 
 import { useMemo } from "react";
 import { useTrades } from "../context/TradesContext";
-/* ---------- helpers ---------- */
-function avgR(trades: { profit: number; risk: number }[]) {
+
+type Grade = "A" | "B" | "F";
+type Regime = "TRENDING" | "CHOPPY" | "DANGER" | "INSUFFICIENT R DATA";
+
+type DashboardTrade = {
+  profit: number;
+  risk?: number;
+  strategy?: string;
+};
+
+function avgR(trades: DashboardTrade[]) {
   if (!trades.length) return 0;
-  return trades.reduce((s, t) => s + t.profit / t.risk, 0) / trades.length;
+
+  return (
+    trades.reduce((sum, trade) => sum + trade.profit / Number(trade.risk), 0) /
+    trades.length
+  );
 }
 
-function equityCurve(trades: { profit: number }[]) {
-  let e = 0;
-  return trades.map((t) => (e += t.profit));
+function equityCurve(trades: DashboardTrade[]) {
+  let equity = 0;
+  return trades.map((trade) => (equity += trade.profit));
 }
 
 function maxDDFromEquity(curve: number[]) {
   let peak = 0;
   let maxDD = 0;
-  for (const v of curve) {
-    if (v > peak) peak = v;
-    const dd = peak - v;
-    if (dd > maxDD) maxDD = dd;
+
+  for (const value of curve) {
+    if (value > peak) peak = value;
+    const drawdown = peak - value;
+    if (drawdown > maxDD) maxDD = drawdown;
   }
+
   return maxDD;
 }
 
 function normalize(values: number[]) {
   if (!values.length) return [];
+
   const min = Math.min(...values);
   const max = Math.max(...values);
   const span = max - min || 1;
 
-  return values.map((v, i) => ({
-    x: i,
-    y: 100 - ((v - min) / span) * 100,
+  return values.map((value, index) => ({
+    x: index,
+    y: 100 - ((value - min) / span) * 100,
   }));
 }
 
 function pointsAttr(points: { x: number; y: number }[]) {
-  return points.map((p) => `${p.x},${p.y}`).join(" ");
+  return points.map((point) => `${point.x},${point.y}`).join(" ");
 }
 
-type Grade = "A" | "B" | "F";
-
-/* ---------- page ---------- */
+function money(value: number) {
+  return new Intl.NumberFormat("en-US", {
+    style: "currency",
+    currency: "USD",
+    minimumFractionDigits: 2,
+  }).format(value);
+}
 
 export default function DashboardPage() {
   const { trades } = useTrades();
 
-  const validTrades = useMemo(
-    () => trades.filter((t) => t.risk > 0),
+  const allTrades = useMemo(
+    () =>
+      trades.map((trade) => ({
+        ...trade,
+        profit: Number(trade.profit) || 0,
+        risk: Number(trade.risk) || 0,
+      })),
     [trades]
   );
 
-  /* ---------- regime + allowed strategies (same spirit as your prior logic) ---------- */
+  const riskQualifiedTrades = useMemo(
+    () => allTrades.filter((trade) => Number(trade.risk) > 0),
+    [allTrades]
+  );
 
-  const avg = avgR(validTrades);
-  const recent = avgR(validTrades.slice(-20));
-  const dd = maxDDFromEquity(equityCurve(validTrades));
+  const missingRiskCount = allTrades.length - riskQualifiedTrades.length;
+  const hasRiskData = riskQualifiedTrades.length > 0;
 
-  let regime: "TRENDING" | "CHOPPY" | "DANGER" | "NEUTRAL" = "NEUTRAL";
+  const averageR = avgR(riskQualifiedTrades);
+  const recentR = avgR(riskQualifiedTrades.slice(-20));
+  const riskQualifiedDrawdown = maxDDFromEquity(equityCurve(riskQualifiedTrades));
+
+  let regime: Regime = "INSUFFICIENT R DATA";
   let allowedStrategies: string[] = [];
 
-  if (avg <= 0 || dd >= 500) {
-    regime = "DANGER";
-    allowedStrategies = [];
-  } else if (Math.abs(recent - avg) > 0.2 || dd >= 250) {
-    regime = "CHOPPY";
-    allowedStrategies = ["VWAP Reversion"];
-  } else {
-    regime = "TRENDING";
-    allowedStrategies = ["ORB", "Momentum"];
+  if (hasRiskData) {
+    if (averageR <= 0 || riskQualifiedDrawdown >= 500) {
+      regime = "DANGER";
+      allowedStrategies = [];
+    } else if (
+      Math.abs(recentR - averageR) > 0.2 ||
+      riskQualifiedDrawdown >= 250
+    ) {
+      regime = "CHOPPY";
+      allowedStrategies = ["VWAP Reversion"];
+    } else {
+      regime = "TRENDING";
+      allowedStrategies = ["ORB", "Momentum"];
+    }
   }
 
-  function gradeTrade(t: any): Grade {
-    const strat = t.strategy || "";
-    if (regime === "DANGER") return "F";
-    if (!allowedStrategies.includes(strat)) return "F";
+  function gradeTrade(trade: DashboardTrade): Grade {
+    const strategy = trade.strategy || "";
+
+    if (regime === "DANGER" || regime === "INSUFFICIENT R DATA") return "F";
+    if (!allowedStrategies.includes(strategy)) return "F";
     if (regime === "CHOPPY") return "B";
     return "A";
   }
 
-  const gradedTrades = useMemo(() => {
-    return validTrades.map((t) => ({
-      ...t,
-      grade: gradeTrade(t),
-    }));
+  const gradedTrades = useMemo(
+    () =>
+      riskQualifiedTrades.map((trade) => ({
+        ...trade,
+        grade: gradeTrade(trade),
+      })),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [validTrades, regime, allowedStrategies.join("|")]);
+    [riskQualifiedTrades, regime, allowedStrategies.join("|")]
+  );
 
-  /* ---------- buckets ---------- */
+  const aTrades = gradedTrades.filter((trade) => trade.grade === "A");
+  const abTrades = gradedTrades.filter(
+    (trade) => trade.grade === "A" || trade.grade === "B"
+  );
 
-  const A = gradedTrades.filter((t) => t.grade === "A");
-  const AB = gradedTrades.filter((t) => t.grade === "A" || t.grade === "B");
-  const ALL = gradedTrades;
-
-  /* ---------- curves ---------- */
-
-  const curveA = equityCurve(A);
-  const curveAB = equityCurve(AB);
-  const curveALL = equityCurve(ALL);
+  const curveA = equityCurve(aTrades);
+  const curveAB = equityCurve(abTrades);
+  const curveAll = equityCurve(allTrades);
 
   const pointsA = normalize(curveA);
   const pointsAB = normalize(curveAB);
-  const pointsALL = normalize(curveALL);
+  const pointsAll = normalize(curveAll);
 
-  const width = Math.max(pointsA.length, pointsAB.length, pointsALL.length, 1);
-
-  /* ---------- summary stats ---------- */
+  const width = Math.max(pointsA.length, pointsAB.length, pointsAll.length, 1);
 
   const finalA = curveA[curveA.length - 1] ?? 0;
   const finalAB = curveAB[curveAB.length - 1] ?? 0;
-  const finalALL = curveALL[curveALL.length - 1] ?? 0;
+  const finalAll = curveAll[curveAll.length - 1] ?? 0;
 
   const ddA = maxDDFromEquity(curveA);
   const ddAB = maxDDFromEquity(curveAB);
-  const ddALL = maxDDFromEquity(curveALL);
+  const ddAll = maxDDFromEquity(curveAll);
 
   return (
-    <main className="min-h-screen bg-gray-50 p-8 text-gray-900 max-w-6xl">
-      <h1 className="text-3xl font-bold mb-6">📈 A‑Only Equity</h1>
+    <main className="min-h-screen max-w-6xl bg-gray-50 p-8 text-gray-900">
+      <h1 className="mb-6 text-3xl font-bold">📈 A-Only Equity</h1>
 
-      {/* Context */}
-      <div className="bg-white border p-4 rounded mb-6">
-        <h2 className="font-semibold mb-2">Context</h2>
+      <div className="mb-6 rounded border bg-white p-4">
+        <h2 className="mb-2 font-semibold">Context</h2>
         <div>Regime: {regime}</div>
-        <div className="text-sm text-gray-600 mt-1">
+        <div className="mt-1 text-sm text-gray-600">
           Allowed strategies: {allowedStrategies.length ? allowedStrategies.join(", ") : "None"}
         </div>
+        <div className="mt-3 text-sm text-gray-700">
+          Account trades: <strong>{allTrades.length}</strong> · Trades with valid R data:{" "}
+          <strong>{riskQualifiedTrades.length}</strong> · Trades missing risk data:{" "}
+          <strong>{missingRiskCount}</strong>
+        </div>
+        {!hasRiskData && allTrades.length > 0 && (
+          <div className="mt-3 rounded border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900">
+            Account totals use all imported trades. A/B grading is unavailable until trades contain a positive risk value.
+          </div>
+        )}
       </div>
 
-      {/* Summary cards */}
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mb-6">
+      <div className="mb-6 grid grid-cols-1 gap-4 md:grid-cols-3">
         <Card
-          title="A‑Only (Ideal)"
+          title="A-Only (R-qualified)"
           color="text-green-700"
           final={finalA}
           dd={ddA}
-          count={A.length}
+          count={aTrades.length}
         />
         <Card
-          title="A + B (Acceptable)"
+          title="A + B (R-qualified)"
           color="text-yellow-700"
           final={finalAB}
           dd={ddAB}
-          count={AB.length}
+          count={abTrades.length}
         />
         <Card
-          title="All Trades (Includes F)"
+          title="All Account Trades"
           color="text-blue-700"
-          final={finalALL}
-          dd={ddALL}
-          count={ALL.length}
+          final={finalAll}
+          dd={ddAll}
+          count={allTrades.length}
         />
       </div>
 
-      {/* Equity curves */}
-      <div className="bg-white border p-4 rounded">
-        <h2 className="font-semibold mb-2">Equity Curves (Normalized)</h2>
+      <div className="rounded border bg-white p-4">
+        <h2 className="mb-2 font-semibold">Equity Curves (Normalized)</h2>
 
-        <div className="flex gap-4 text-sm mb-3">
+        <div className="mb-3 flex gap-4 text-sm">
           <span className="flex items-center gap-2">
-            <span className="w-3 h-3 bg-green-600 inline-block" />
-            A‑Only
+            <span className="inline-block h-3 w-3 bg-green-600" />
+            A-Only
           </span>
           <span className="flex items-center gap-2">
-            <span className="w-3 h-3 bg-yellow-500 inline-block" />
+            <span className="inline-block h-3 w-3 bg-yellow-500" />
             A + B
           </span>
           <span className="flex items-center gap-2">
-            <span className="w-3 h-3 bg-blue-600 inline-block" />
-            All
+            <span className="inline-block h-3 w-3 bg-blue-600" />
+            All Account Trades
           </span>
         </div>
 
-        <svg viewBox={`0 0 ${width} 100`} className="w-full h-56">
-          {/* All */}
+        <svg viewBox={`0 0 ${width} 100`} className="h-56 w-full" preserveAspectRatio="none">
           <polyline
-            points={pointsAttr(pointsALL)}
+            points={pointsAttr(pointsAll)}
             fill="none"
             stroke="#2563eb"
-            strokeWidth="2"
+            strokeWidth="1.5"
+            vectorEffect="non-scaling-stroke"
           />
-          {/* A+B */}
           <polyline
             points={pointsAttr(pointsAB)}
             fill="none"
             stroke="#eab308"
-            strokeWidth="2"
+            strokeWidth="1.5"
+            vectorEffect="non-scaling-stroke"
           />
-          {/* A */}
           <polyline
             points={pointsAttr(pointsA)}
             fill="none"
             stroke="#16a34a"
-            strokeWidth="2"
+            strokeWidth="1.5"
+            vectorEffect="non-scaling-stroke"
           />
         </svg>
 
-        <p className="text-xs text-gray-500 mt-2">
-          Curves are normalized (0–100) to compare shape/drawdown rather than absolute dollars.
+        <div className="mt-3 grid gap-2 text-sm text-gray-700 sm:grid-cols-3">
+          <div>All-trade P&amp;L: <strong>{money(finalAll)}</strong></div>
+          <div>All-trade max drawdown: <strong>{money(ddAll)}</strong></div>
+          <div>All-trade count: <strong>{allTrades.length}</strong></div>
+        </div>
+
+        <p className="mt-3 text-xs text-gray-500">
+          Curves are normalized from 0 to 100 to compare shape and drawdown rather than absolute dollars.
         </p>
       </div>
     </main>
   );
 }
-
-/* ---------- components ---------- */
 
 function Card({
   title,
@@ -221,14 +266,11 @@ function Card({
   count: number;
 }) {
   return (
-    <div className="bg-white border rounded p-4">
+    <div className="rounded border bg-white p-4">
       <div className="text-sm text-gray-500">{title}</div>
-      <div className={`text-2xl font-semibold ${color}`}>{final.toFixed(2)}</div>
-      <div className="text-sm text-gray-700 mt-2">Trades: {count}</div>
-      <div className="text-sm text-red-700 mt-1">Max DD: {dd.toFixed(2)}</div>
+      <div className={`text-2xl font-semibold ${color}`}>{money(final)}</div>
+      <div className="mt-2 text-sm text-gray-700">Trades: {count}</div>
+      <div className="mt-1 text-sm text-red-700">Max DD: {money(dd)}</div>
     </div>
   );
 }
-
-
-

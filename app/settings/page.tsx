@@ -361,7 +361,7 @@ export default function SettingsPage() {
         <section className="rounded-2xl border border-slate-800 bg-slate-900 p-6">
           <h2 className="text-xl font-semibold">EdgeLog Platform</h2>
           <div className="mt-5 grid grid-cols-1 gap-4 sm:grid-cols-2">
-            <InfoCard label="Environment" value="Cloud Development" />
+            <InfoCard label="Environment" value="Production" />
             <InfoCard label="Trade Storage" value="Supabase + Local Backup" />
             <InfoCard label="Authentication" value="Connected" />
             <InfoCard label="Settings Storage" value="Supabase + Local Fallback" />
