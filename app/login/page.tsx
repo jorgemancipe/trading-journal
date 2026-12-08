@@ -10,7 +10,8 @@ export default function LoginPage() {
   const router = useRouter();
 
   const [email, setEmail] = useState("");
-  const [password, setPassword] = useState("");
+  const [password, setPassword] =
+    useState("");
 
   const [error, setError] = useState("");
   const [loading, setLoading] =
@@ -24,22 +25,35 @@ export default function LoginPage() {
     setError("");
     setLoading(true);
 
-    const supabase = createClient();
+    try {
+      const supabase = createClient();
 
-    const { error: signInError } =
-      await supabase.auth.signInWithPassword({
-        email,
-        password,
-      });
+      const { error: signInError } =
+        await supabase.auth.signInWithPassword({
+          email,
+          password,
+        });
 
-    if (signInError) {
-      setError(signInError.message);
+      if (signInError) {
+        throw signInError;
+      }
+
+      router.push("/dashboard");
+      router.refresh();
+    } catch (signInFailure) {
+      console.error(
+        "Sign in failed:",
+        signInFailure
+      );
+
+      setError(
+        signInFailure instanceof Error
+          ? signInFailure.message
+          : "Unable to sign in."
+      );
+
       setLoading(false);
-      return;
     }
-
-    router.push("/dashboard");
-    router.refresh();
   }
 
   return (
@@ -76,8 +90,8 @@ export default function LoginPage() {
               onChange={(event) =>
                 setEmail(event.target.value)
               }
-              className="mt-2 w-full rounded-xl border border-slate-700 bg-slate-950 px-4 py-3 text-white outline-none focus:border-emerald-500"
               placeholder="you@example.com"
+              className="mt-2 w-full rounded-xl border border-slate-700 bg-slate-950 px-4 py-3 text-white outline-none focus:border-emerald-500"
             />
           </label>
 
@@ -94,10 +108,19 @@ export default function LoginPage() {
               onChange={(event) =>
                 setPassword(event.target.value)
               }
-              className="mt-2 w-full rounded-xl border border-slate-700 bg-slate-950 px-4 py-3 text-white outline-none focus:border-emerald-500"
               placeholder="Your password"
+              className="mt-2 w-full rounded-xl border border-slate-700 bg-slate-950 px-4 py-3 text-white outline-none focus:border-emerald-500"
             />
           </label>
+
+          <div className="text-right">
+            <Link
+              href="/forgot-password"
+              className="text-sm font-semibold text-emerald-400 hover:text-emerald-300"
+            >
+              Forgot password?
+            </Link>
+          </div>
 
           {error && (
             <div className="rounded-xl border border-red-500/30 bg-red-500/10 p-3 text-sm text-red-300">
