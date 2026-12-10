@@ -2,18 +2,30 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { FormEvent, useState } from "react";
+import {
+  FormEvent,
+  useState,
+} from "react";
 
 import { createClient } from "../../lib/supabase/client";
 
 export default function LoginPage() {
   const router = useRouter();
 
-  const [email, setEmail] = useState("");
+  const [email, setEmail] =
+    useState("");
+
   const [password, setPassword] =
     useState("");
 
-  const [error, setError] = useState("");
+  const [
+    showPassword,
+    setShowPassword,
+  ] = useState(false);
+
+  const [error, setError] =
+    useState("");
+
   const [loading, setLoading] =
     useState(false);
 
@@ -26,9 +38,12 @@ export default function LoginPage() {
     setLoading(true);
 
     try {
-      const supabase = createClient();
+      const supabase =
+        createClient();
 
-      const { error: signInError } =
+      const {
+        error: signInError,
+      } =
         await supabase.auth.signInWithPassword({
           email,
           password,
@@ -88,42 +103,77 @@ export default function LoginPage() {
               autoComplete="email"
               value={email}
               onChange={(event) =>
-                setEmail(event.target.value)
+                setEmail(
+                  event.target.value
+                )
               }
               placeholder="you@example.com"
               className="mt-2 w-full rounded-xl border border-slate-700 bg-slate-950 px-4 py-3 text-white outline-none focus:border-emerald-500"
             />
           </label>
 
-          <label className="block">
-            <span className="text-sm font-medium">
-              Password
-            </span>
-
-            <input
-              type="password"
-              required
-              autoComplete="current-password"
-              value={password}
-              onChange={(event) =>
-                setPassword(event.target.value)
-              }
-              placeholder="Your password"
-              className="mt-2 w-full rounded-xl border border-slate-700 bg-slate-950 px-4 py-3 text-white outline-none focus:border-emerald-500"
-            />
-          </label>
-
-          <div className="text-right">
-            <Link
-              href="/forgot-password"
-              className="text-sm font-semibold text-emerald-400 hover:text-emerald-300"
+          <div>
+            <label
+              htmlFor="login-password"
+              className="block text-sm font-medium"
             >
-              Forgot password?
-            </Link>
+              Password
+            </label>
+
+            <div className="relative mt-2">
+              <input
+                id="login-password"
+                type={
+                  showPassword
+                    ? "text"
+                    : "password"
+                }
+                required
+                autoComplete="current-password"
+                value={password}
+                onChange={(event) =>
+                  setPassword(
+                    event.target.value
+                  )
+                }
+                placeholder="Your password"
+                className="w-full rounded-xl border border-slate-700 bg-slate-950 px-4 py-3 pr-20 text-white outline-none focus:border-emerald-500"
+              />
+
+              <button
+                type="button"
+                aria-controls="login-password"
+                aria-pressed={showPassword}
+                aria-label="Show password"
+                onClick={() =>
+                  setShowPassword(
+                    (current) =>
+                      !current
+                  )
+                }
+                className="absolute inset-y-0 right-3 my-auto h-fit rounded-md px-2 py-1 text-sm font-semibold text-emerald-400 hover:text-emerald-300 focus:outline-none focus:ring-2 focus:ring-emerald-400"
+              >
+                {showPassword
+                  ? "Hide"
+                  : "Show"}
+              </button>
+            </div>
+
+            <div className="mt-3 flex justify-end">
+              <Link
+                href="/forgot-password"
+                className="text-sm font-semibold text-emerald-400 hover:text-emerald-300"
+              >
+                Forgot password?
+              </Link>
+            </div>
           </div>
 
           {error && (
-            <div className="rounded-xl border border-red-500/30 bg-red-500/10 p-3 text-sm text-red-300">
+            <div
+              role="alert"
+              className="rounded-xl border border-red-500/30 bg-red-500/10 p-3 text-sm text-red-300"
+            >
               {error}
             </div>
           )}
@@ -131,7 +181,7 @@ export default function LoginPage() {
           <button
             type="submit"
             disabled={loading}
-            className="w-full rounded-xl bg-emerald-400 px-4 py-3 font-bold text-slate-950 hover:bg-emerald-300 disabled:opacity-50"
+            className="w-full rounded-xl bg-emerald-400 px-4 py-3 font-bold text-slate-950 hover:bg-emerald-300 disabled:cursor-not-allowed disabled:opacity-50"
           >
             {loading
               ? "Signing in..."
