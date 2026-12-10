@@ -14,10 +14,11 @@ type DashboardTrade = {
 
 function avgR(trades: DashboardTrade[]) {
   if (!trades.length) return 0;
-
   return (
-    trades.reduce((sum, trade) => sum + trade.profit / Number(trade.risk), 0) /
-    trades.length
+    trades.reduce(
+      (sum, trade) => sum + trade.profit / Number(trade.risk),
+      0
+    ) / trades.length
   );
 }
 
@@ -87,7 +88,9 @@ export default function DashboardPage() {
 
   const averageR = avgR(riskQualifiedTrades);
   const recentR = avgR(riskQualifiedTrades.slice(-20));
-  const riskQualifiedDrawdown = maxDDFromEquity(equityCurve(riskQualifiedTrades));
+  const riskQualifiedDrawdown = maxDDFromEquity(
+    equityCurve(riskQualifiedTrades)
+  );
 
   let regime: Regime = "INSUFFICIENT R DATA";
   let allowedStrategies: string[] = [];
@@ -111,7 +114,10 @@ export default function DashboardPage() {
   function gradeTrade(trade: DashboardTrade): Grade {
     const strategy = trade.strategy || "";
 
-    if (regime === "DANGER" || regime === "INSUFFICIENT R DATA") return "F";
+    if (regime === "DANGER" || regime === "INSUFFICIENT R DATA") {
+      return "F";
+    }
+
     if (!allowedStrategies.includes(strategy)) return "F";
     if (regime === "CHOPPY") return "B";
     return "A";
@@ -140,7 +146,12 @@ export default function DashboardPage() {
   const pointsAB = normalize(curveAB);
   const pointsAll = normalize(curveAll);
 
-  const width = Math.max(pointsA.length, pointsAB.length, pointsAll.length, 1);
+  const chartWidth = Math.max(
+    pointsA.length,
+    pointsAB.length,
+    pointsAll.length,
+    2
+  );
 
   const finalA = curveA[curveA.length - 1] ?? 0;
   const finalAB = curveAB[curveAB.length - 1] ?? 0;
@@ -150,127 +161,338 @@ export default function DashboardPage() {
   const ddAB = maxDDFromEquity(curveAB);
   const ddAll = maxDDFromEquity(curveAll);
 
+  const positivePnl = finalAll >= 0;
+
   return (
-    <main className="min-h-screen max-w-6xl bg-gray-50 p-8 text-gray-900">
-      <h1 className="mb-6 text-3xl font-bold">📈 A-Only Equity</h1>
-
-      <div className="mb-6 rounded border bg-white p-4">
-        <h2 className="mb-2 font-semibold">Context</h2>
-        <div>Regime: {regime}</div>
-        <div className="mt-1 text-sm text-gray-600">
-          Allowed strategies: {allowedStrategies.length ? allowedStrategies.join(", ") : "None"}
-        </div>
-        <div className="mt-3 text-sm text-gray-700">
-          Account trades: <strong>{allTrades.length}</strong> · Trades with valid R data:{" "}
-          <strong>{riskQualifiedTrades.length}</strong> · Trades missing risk data:{" "}
-          <strong>{missingRiskCount}</strong>
-        </div>
-        {!hasRiskData && allTrades.length > 0 && (
-          <div className="mt-3 rounded border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900">
-            Account totals use all imported trades. A/B grading is unavailable until trades contain a positive risk value.
+    <main className="min-h-screen bg-[#070b12] p-5 text-slate-100 sm:p-6 lg:p-8">
+      <div className="mx-auto max-w-7xl space-y-6">
+        <header className="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
+          <div>
+            <p className="text-xs font-semibold uppercase tracking-[0.2em] text-emerald-400">
+              EdgeLog Performance
+            </p>
+            <h1 className="mt-2 text-3xl font-bold tracking-tight text-white">
+              Trading Dashboard
+            </h1>
+            <p className="mt-2 max-w-2xl text-sm leading-6 text-slate-400">
+              Account performance uses every cloud trade. R-based grading is
+              calculated only when a trade contains a valid positive risk value.
+            </p>
           </div>
-        )}
-      </div>
 
-      <div className="mb-6 grid grid-cols-1 gap-4 md:grid-cols-3">
-        <Card
-          title="A-Only (R-qualified)"
-          color="text-green-700"
-          final={finalA}
-          dd={ddA}
-          count={aTrades.length}
-        />
-        <Card
-          title="A + B (R-qualified)"
-          color="text-yellow-700"
-          final={finalAB}
-          dd={ddAB}
-          count={abTrades.length}
-        />
-        <Card
-          title="All Account Trades"
-          color="text-blue-700"
-          final={finalAll}
-          dd={ddAll}
-          count={allTrades.length}
-        />
-      </div>
+          <div className="inline-flex w-fit items-center gap-2 rounded-full border border-emerald-500/20 bg-emerald-500/10 px-3 py-1.5 text-xs font-semibold text-emerald-300">
+            <span className="h-2 w-2 rounded-full bg-emerald-400" />
+            Cloud data connected
+          </div>
+        </header>
 
-      <div className="rounded border bg-white p-4">
-        <h2 className="mb-2 font-semibold">Equity Curves (Normalized)</h2>
-
-        <div className="mb-3 flex gap-4 text-sm">
-          <span className="flex items-center gap-2">
-            <span className="inline-block h-3 w-3 bg-green-600" />
-            A-Only
-          </span>
-          <span className="flex items-center gap-2">
-            <span className="inline-block h-3 w-3 bg-yellow-500" />
-            A + B
-          </span>
-          <span className="flex items-center gap-2">
-            <span className="inline-block h-3 w-3 bg-blue-600" />
-            All Account Trades
-          </span>
-        </div>
-
-        <svg viewBox={`0 0 ${width} 100`} className="h-56 w-full" preserveAspectRatio="none">
-          <polyline
-            points={pointsAttr(pointsAll)}
-            fill="none"
-            stroke="#2563eb"
-            strokeWidth="1.5"
-            vectorEffect="non-scaling-stroke"
+        <section className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+          <MetricCard
+            label="Total Trades"
+            value={String(allTrades.length)}
+            detail="All account trades"
+            tone="neutral"
           />
-          <polyline
-            points={pointsAttr(pointsAB)}
-            fill="none"
-            stroke="#eab308"
-            strokeWidth="1.5"
-            vectorEffect="non-scaling-stroke"
+          <MetricCard
+            label="Net P&L"
+            value={money(finalAll)}
+            detail="All account trades"
+            tone={positivePnl ? "positive" : "negative"}
           />
-          <polyline
-            points={pointsAttr(pointsA)}
-            fill="none"
-            stroke="#16a34a"
-            strokeWidth="1.5"
-            vectorEffect="non-scaling-stroke"
+          <MetricCard
+            label="Max Drawdown"
+            value={money(ddAll)}
+            detail="From all-trade equity curve"
+            tone="negative"
           />
-        </svg>
+          <MetricCard
+            label="R-Qualified"
+            value={String(riskQualifiedTrades.length)}
+            detail={`${missingRiskCount} missing risk data`}
+            tone={riskQualifiedTrades.length > 0 ? "positive" : "warning"}
+          />
+        </section>
 
-        <div className="mt-3 grid gap-2 text-sm text-gray-700 sm:grid-cols-3">
-          <div>All-trade P&amp;L: <strong>{money(finalAll)}</strong></div>
-          <div>All-trade max drawdown: <strong>{money(ddAll)}</strong></div>
-          <div>All-trade count: <strong>{allTrades.length}</strong></div>
-        </div>
+        <section className="grid grid-cols-1 gap-6 xl:grid-cols-[1.7fr_0.8fr]">
+          <div className="rounded-2xl border border-slate-800 bg-slate-900 p-5 sm:p-6">
+            <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+              <div>
+                <h2 className="text-lg font-semibold text-white">
+                  Account Equity Curve
+                </h2>
+                <p className="mt-1 text-sm text-slate-400">
+                  Normalized performance shape across all {allTrades.length} trades.
+                </p>
+              </div>
 
-        <p className="mt-3 text-xs text-gray-500">
-          Curves are normalized from 0 to 100 to compare shape and drawdown rather than absolute dollars.
-        </p>
+              <div className="text-left sm:text-right">
+                <div className="text-xs uppercase tracking-wider text-slate-500">
+                  Ending P&L
+                </div>
+                <div
+                  className={`mt-1 text-xl font-bold ${
+                    positivePnl ? "text-emerald-400" : "text-red-400"
+                  }`}
+                >
+                  {money(finalAll)}
+                </div>
+              </div>
+            </div>
+
+            <div className="mt-6 overflow-hidden rounded-xl border border-slate-800 bg-slate-950 p-4">
+              {pointsAll.length > 0 ? (
+                <svg
+                  viewBox={`0 0 ${chartWidth - 1} 100`}
+                  className="h-72 w-full"
+                  preserveAspectRatio="none"
+                  role="img"
+                  aria-label="Normalized all-trade equity curve"
+                >
+                  <line
+                    x1="0"
+                    y1="25"
+                    x2={chartWidth - 1}
+                    y2="25"
+                    stroke="#1e293b"
+                    strokeWidth="1"
+                    vectorEffect="non-scaling-stroke"
+                  />
+                  <line
+                    x1="0"
+                    y1="50"
+                    x2={chartWidth - 1}
+                    y2="50"
+                    stroke="#1e293b"
+                    strokeWidth="1"
+                    vectorEffect="non-scaling-stroke"
+                  />
+                  <line
+                    x1="0"
+                    y1="75"
+                    x2={chartWidth - 1}
+                    y2="75"
+                    stroke="#1e293b"
+                    strokeWidth="1"
+                    vectorEffect="non-scaling-stroke"
+                  />
+                  <polyline
+                    points={pointsAttr(pointsAll)}
+                    fill="none"
+                    stroke="#34d399"
+                    strokeWidth="2.5"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    vectorEffect="non-scaling-stroke"
+                  />
+                </svg>
+              ) : (
+                <div className="grid h-72 place-items-center text-sm text-slate-500">
+                  No trade data available yet.
+                </div>
+              )}
+            </div>
+
+            <div className="mt-4 grid grid-cols-1 gap-3 text-sm sm:grid-cols-3">
+              <MiniStat label="Trades" value={String(allTrades.length)} />
+              <MiniStat label="Net P&L" value={money(finalAll)} />
+              <MiniStat label="Max Drawdown" value={money(ddAll)} />
+            </div>
+          </div>
+
+          <div className="space-y-4">
+            <div className="rounded-2xl border border-slate-800 bg-slate-900 p-5">
+              <div className="flex items-start justify-between gap-4">
+                <div>
+                  <div className="text-xs font-semibold uppercase tracking-wider text-slate-500">
+                    Trading Regime
+                  </div>
+                  <div className="mt-2 text-lg font-bold text-white">{regime}</div>
+                </div>
+                <span
+                  className={`rounded-full px-2.5 py-1 text-xs font-semibold ${
+                    hasRiskData
+                      ? "bg-emerald-500/10 text-emerald-300"
+                      : "bg-amber-500/10 text-amber-300"
+                  }`}
+                >
+                  {hasRiskData ? "Active" : "Waiting for R data"}
+                </span>
+              </div>
+
+              <div className="mt-5 border-t border-slate-800 pt-4">
+                <div className="text-xs uppercase tracking-wider text-slate-500">
+                  Allowed strategies
+                </div>
+                <div className="mt-2 text-sm font-medium text-slate-200">
+                  {allowedStrategies.length
+                    ? allowedStrategies.join(", ")
+                    : "None until R data is available"}
+                </div>
+              </div>
+            </div>
+
+            <div className="rounded-2xl border border-amber-500/20 bg-amber-500/5 p-5">
+              <div className="text-sm font-semibold text-amber-300">
+                R-data coverage
+              </div>
+              <div className="mt-3 flex items-end justify-between gap-4">
+                <div>
+                  <div className="text-3xl font-bold text-white">
+                    {riskQualifiedTrades.length}
+                  </div>
+                  <div className="mt-1 text-xs text-slate-400">
+                    of {allTrades.length} trades qualified
+                  </div>
+                </div>
+                <div className="text-right text-sm text-amber-200">
+                  {missingRiskCount} missing
+                </div>
+              </div>
+
+              <div className="mt-4 h-2 overflow-hidden rounded-full bg-slate-800">
+                <div
+                  className="h-full rounded-full bg-amber-400"
+                  style={{
+                    width: `${
+                      allTrades.length
+                        ? (riskQualifiedTrades.length / allTrades.length) * 100
+                        : 0
+                    }%`,
+                  }}
+                />
+              </div>
+
+              <p className="mt-4 text-xs leading-5 text-slate-400">
+                A/B grading remains separate from account totals. EdgeLog does not
+                invent risk values for imported trades.
+              </p>
+            </div>
+          </div>
+        </section>
+
+        <section className="rounded-2xl border border-slate-800 bg-slate-900 p-5 sm:p-6">
+          <div className="flex flex-col gap-2 sm:flex-row sm:items-end sm:justify-between">
+            <div>
+              <h2 className="text-lg font-semibold text-white">
+                R-Based Performance
+              </h2>
+              <p className="mt-1 text-sm text-slate-400">
+                These grades use only trades with a valid positive risk value.
+              </p>
+            </div>
+            <div className="text-xs text-slate-500">
+              {riskQualifiedTrades.length} of {allTrades.length} eligible
+            </div>
+          </div>
+
+          <div className="mt-5 grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
+            <PerformanceCard
+              title="A-Only"
+              subtitle="Ideal setups"
+              value={finalA}
+              drawdown={ddA}
+              count={aTrades.length}
+              accent="emerald"
+            />
+            <PerformanceCard
+              title="A + B"
+              subtitle="Acceptable setups"
+              value={finalAB}
+              drawdown={ddAB}
+              count={abTrades.length}
+              accent="amber"
+            />
+            <PerformanceCard
+              title="All Account Trades"
+              subtitle="Complete cloud dataset"
+              value={finalAll}
+              drawdown={ddAll}
+              count={allTrades.length}
+              accent="blue"
+            />
+          </div>
+        </section>
       </div>
     </main>
   );
 }
 
-function Card({
+function MetricCard({
+  label,
+  value,
+  detail,
+  tone,
+}: {
+  label: string;
+  value: string;
+  detail: string;
+  tone: "neutral" | "positive" | "negative" | "warning";
+}) {
+  const toneClass = {
+    neutral: "text-white",
+    positive: "text-emerald-400",
+    negative: "text-red-400",
+    warning: "text-amber-300",
+  }[tone];
+
+  return (
+    <div className="rounded-2xl border border-slate-800 bg-slate-900 p-5">
+      <div className="text-xs font-semibold uppercase tracking-wider text-slate-500">
+        {label}
+      </div>
+      <div className={`mt-3 text-2xl font-bold ${toneClass}`}>{value}</div>
+      <div className="mt-2 text-xs text-slate-400">{detail}</div>
+    </div>
+  );
+}
+
+function MiniStat({ label, value }: { label: string; value: string }) {
+  return (
+    <div className="rounded-lg bg-slate-900 px-3 py-3">
+      <div className="text-xs uppercase tracking-wider text-slate-500">{label}</div>
+      <div className="mt-1 font-semibold text-slate-200">{value}</div>
+    </div>
+  );
+}
+
+function PerformanceCard({
   title,
-  color,
-  final,
-  dd,
+  subtitle,
+  value,
+  drawdown,
   count,
+  accent,
 }: {
   title: string;
-  color: string;
-  final: number;
-  dd: number;
+  subtitle: string;
+  value: number;
+  drawdown: number;
   count: number;
+  accent: "emerald" | "amber" | "blue";
 }) {
+  const accentClass = {
+    emerald: "text-emerald-400",
+    amber: "text-amber-300",
+    blue: "text-blue-400",
+  }[accent];
+
   return (
-    <div className="rounded border bg-white p-4">
-      <div className="text-sm text-gray-500">{title}</div>
-      <div className={`text-2xl font-semibold ${color}`}>{money(final)}</div>
-      <div className="mt-2 text-sm text-gray-700">Trades: {count}</div>
-      <div className="mt-1 text-sm text-red-700">Max DD: {money(dd)}</div>
+    <div className="rounded-xl border border-slate-800 bg-slate-950 p-5">
+      <div className="text-sm font-semibold text-white">{title}</div>
+      <div className="mt-1 text-xs text-slate-500">{subtitle}</div>
+      <div className={`mt-4 text-2xl font-bold ${accentClass}`}>
+        {money(value)}
+      </div>
+      <div className="mt-4 grid grid-cols-2 gap-3 border-t border-slate-800 pt-4 text-sm">
+        <div>
+          <div className="text-xs text-slate-500">Trades</div>
+          <div className="mt-1 font-semibold text-slate-200">{count}</div>
+        </div>
+        <div>
+          <div className="text-xs text-slate-500">Max DD</div>
+          <div className="mt-1 font-semibold text-red-400">{money(drawdown)}</div>
+        </div>
+      </div>
     </div>
   );
 }
