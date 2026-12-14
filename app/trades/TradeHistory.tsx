@@ -1,7 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { useTrades } from "../context/TradesContext";
+import { useTrades, type Trade } from "../context/TradesContext";
 
 type SortField =
   | "date"
@@ -14,139 +14,195 @@ type SortField =
   | "rMultiple";
 
 type SortDirection = "asc" | "desc";
-type DatePreset = "ALL" | "TODAY" | "THIS_WEEK" | "THIS_MONTH" | "LAST_MONTH" | "CUSTOM";
+
+type DatePreset =
+  | "ALL"
+  | "TODAY"
+  | "THIS_WEEK"
+  | "THIS_MONTH"
+  | "LAST_MONTH"
+  | "CUSTOM";
+
+function n(value: unknown): number {
+  if (value === null || value === undefined || value === "") {
+    return 0;
+  }
+
+  const result = Number(value);
+  return Number.isFinite(result) ? result : 0;
+}
+
+function formatMoney(value: unknown): string {
+  return n(value).toLocaleString("en-US", {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  });
+}
+
+function formatPrice(value: unknown): string {
+  return n(value).toFixed(4);
+}
+
+function normalizeDate(value: unknown): string {
+  if (!value) return "";
+
+  if (typeof value === "string") {
+    return value.substring(0, 10);
+  }
+
+  const date = new Date(String(value));
+
+  if (Number.isNaN(date.getTime())) {
+    return "";
+  }
+
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  const day = String(date.getDate()).padStart(2, "0");
+
+  return `${year}-${month}-${day}`;
+}
+
+function localDateKey(date: Date): string {
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  const day = String(date.getDate()).padStart(2, "0");
+
+  return `${year}-${month}-${day}`;
+}
+
+function getDirection(trade: Trade): string {
+  if (trade.direction) {
+    return String(trade.direction);
+  }
+
+  const side = String(trade.side || "").toUpperCase();
+
+  if (side === "BUY" || side === "B" || side === "LONG") {
+    return "Long";
+  }
+
+  if (side === "SELL" || side === "S" || side === "SHORT") {
+    return "Short";
+  }
+
+  return side || "Unknown";
+}
+
+function getRMultiple(trade: Trade): number {
+  const risk = Math.abs(n(trade.risk));
+
+  return risk > 0 ? n(trade.profit) / risk : 0;
+}
+
+function tradeKey(trade: Trade): string {
+  return [
+    normalizeDate(trade.date),
+    String(trade.symbol || "").trim().toUpperCase(),
+    getDirection(trade).toUpperCase(),
+    n(trade.quantity),
+    n(trade.entry).toFixed(4),
+    n(trade.exit).toFixed(4),
+    n(trade.profit).toFixed(2),
+  ].join("|");
+}
+
+function escapeHtml(value: unknown): string {
+  return String(value ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+function csvCell(value: unknown): string {
+  const text = String(value ?? "");
+
+  // Prevent spreadsheet applications from interpreting
+  // imported text as executable formulas.
+  const safeText = /^[\s]*[=+\-@\t\r]/.test(text)
+    ? `'${text}`
+    : text;
+
+  return `"${safeText.replace(/"/g, '""')}"`;
+}
 
 export default function TradeHistory() {
-  const { trades, setTrades, clearTrades } = useTrades() as any;
+  const { trades } = useTrades();
 
   const [search, setSearch] = useState("");
   const [sideFilter, setSideFilter] = useState("ALL");
   const [strategyFilter, setStrategyFilter] = useState("ALL");
   const [resultFilter, setResultFilter] = useState("ALL");
-  const [datePreset, setDatePreset] = useState<DatePreset>("ALL");
+
+  const [datePreset, setDatePreset] =
+    useState<DatePreset>("ALL");
+
   const [fromDate, setFromDate] = useState("");
   const [toDate, setToDate] = useState("");
-  const [sortField, setSortField] = useState<SortField>("date");
-  const [sortDirection, setSortDirection] = useState<SortDirection>("desc");
 
-  function n(value: any) {
-    const result = Number(value);
-    return Number.isFinite(result) ? result : 0;
-  }
+  const [sortField, setSortField] =
+    useState<SortField>("date");
 
-  function formatMoney(value: any) {
-    return n(value).toLocaleString("en-US", {
-      minimumFractionDigits: 2,
-      maximumFractionDigits: 2,
-    });
-  }
-
-  function formatPrice(value: any) {
-    return n(value).toFixed(4);
-  }
-
-  function normalizeDate(value: any) {
-    if (!value) return "";
-
-    if (typeof value === "string") {
-      return value.substring(0, 10);
-    }
-
-    const date = new Date(value);
-    if (Number.isNaN(date.getTime())) return "";
-
-    const year = date.getFullYear();
-    const month = String(date.getMonth() + 1).padStart(2, "0");
-    const day = String(date.getDate()).padStart(2, "0");
-
-    return `${year}-${month}-${day}`;
-  }
-
-  function localDateKey(date: Date) {
-    const year = date.getFullYear();
-    const month = String(date.getMonth() + 1).padStart(2, "0");
-    const day = String(date.getDate()).padStart(2, "0");
-    return `${year}-${month}-${day}`;
-  }
-
-  function getDirection(trade: any) {
-    if (trade.direction) return String(trade.direction);
-
-    const side = String(trade.side || "").toUpperCase();
-    if (side === "BUY" || side === "B") return "Long";
-    if (side === "SELL" || side === "S") return "Short";
-    return side || "Unknown";
-  }
-
-  function getRMultiple(trade: any) {
-    const risk = Math.abs(n(trade.risk));
-    return risk > 0 ? n(trade.profit) / risk : 0;
-  }
-
-  function save(updatedTrades: any[]) {
-    localStorage.setItem("trades", JSON.stringify(updatedTrades));
-    setTrades(updatedTrades);
-  }
-
-  function tradeKey(trade: any) {
-    return [
-      normalizeDate(trade.date),
-      String(trade.symbol || "").toUpperCase(),
-      String(trade.side || ""),
-      n(trade.quantity),
-      n(trade.entry).toFixed(4),
-      n(trade.exit).toFixed(4),
-      n(trade.profit).toFixed(2),
-    ].join("|");
-  }
+  const [sortDirection, setSortDirection] =
+    useState<SortDirection>("desc");
 
   const duplicateMap = useMemo(() => {
     const map: Record<string, number> = {};
-    trades.forEach((trade: any) => {
+
+    trades.forEach((trade) => {
       const key = tradeKey(trade);
       map[key] = (map[key] || 0) + 1;
     });
+
     return map;
   }, [trades]);
 
-  function isDuplicate(trade: any) {
+  function isDuplicate(trade: Trade): boolean {
     return duplicateMap[tradeKey(trade)] > 1;
   }
 
-  function deleteTrade(tradeToDelete: any) {
-    if (!confirm("Delete this trade?")) return;
-    save(trades.filter((trade: any) => trade !== tradeToDelete));
+  const possibleDuplicateCount = useMemo(() => {
+    return trades.filter(
+      (trade) => duplicateMap[tradeKey(trade)] > 1
+    ).length;
+  }, [trades, duplicateMap]);
+
+  function reviewDuplicates() {
+    if (possibleDuplicateCount === 0) {
+      alert("No possible duplicate trades were detected.");
+      return;
+    }
+
+    alert(
+      `${possibleDuplicateCount} trade records have matching trade details.\n\n` +
+        "These records are highlighted in the table.\n\n" +
+        "No trades have been deleted. Review them carefully before deciding whether they are duplicates."
+    );
   }
 
-  function deleteDuplicates() {
-    if (!confirm("Remove duplicate trades?")) return;
-
-    const seen = new Set<string>();
-    const updatedTrades = trades.filter((trade: any) => {
-      const key = tradeKey(trade);
-      if (seen.has(key)) return false;
-      seen.add(key);
-      return true;
-    });
-
-    const removedCount = trades.length - updatedTrades.length;
-    save(updatedTrades);
-    alert(`Removed ${removedCount} duplicate trade(s).`);
-  }
-
-  function clearEverything() {
-    if (!confirm("Delete ALL trades? This cannot be undone.")) return;
-    localStorage.removeItem("trades");
-    clearTrades();
+  function deletionDisabled() {
+    alert(
+      "Trade deletion is temporarily disabled to protect your Supabase records.\n\n" +
+        "A safer deletion system will be implemented later."
+    );
   }
 
   const strategies = useMemo(() => {
     const values = new Set<string>();
-    trades.forEach((trade: any) => {
+
+    trades.forEach((trade) => {
       const strategy = String(trade.strategy || "").trim();
-      if (strategy) values.add(strategy);
+
+      if (strategy) {
+        values.add(strategy);
+      }
     });
-    return Array.from(values).sort((a, b) => a.localeCompare(b));
+
+    return Array.from(values).sort((a, b) =>
+      a.localeCompare(b)
+    );
   }, [trades]);
 
   const presetRange = useMemo(() => {
@@ -154,43 +210,80 @@ export default function TradeHistory() {
     const todayKey = localDateKey(today);
 
     if (datePreset === "TODAY") {
-      return { start: todayKey, end: todayKey };
+      return {
+        start: todayKey,
+        end: todayKey,
+      };
     }
 
     if (datePreset === "THIS_WEEK") {
       const start = new Date(today);
+
       const day = start.getDay();
       const daysSinceMonday = day === 0 ? 6 : day - 1;
+
       start.setDate(start.getDate() - daysSinceMonday);
-      return { start: localDateKey(start), end: todayKey };
+
+      return {
+        start: localDateKey(start),
+        end: todayKey,
+      };
     }
 
     if (datePreset === "THIS_MONTH") {
-      const start = new Date(today.getFullYear(), today.getMonth(), 1);
-      return { start: localDateKey(start), end: todayKey };
+      const start = new Date(
+        today.getFullYear(),
+        today.getMonth(),
+        1
+      );
+
+      return {
+        start: localDateKey(start),
+        end: todayKey,
+      };
     }
 
     if (datePreset === "LAST_MONTH") {
-      const start = new Date(today.getFullYear(), today.getMonth() - 1, 1);
-      const end = new Date(today.getFullYear(), today.getMonth(), 0);
-      return { start: localDateKey(start), end: localDateKey(end) };
+      const start = new Date(
+        today.getFullYear(),
+        today.getMonth() - 1,
+        1
+      );
+
+      const end = new Date(
+        today.getFullYear(),
+        today.getMonth(),
+        0
+      );
+
+      return {
+        start: localDateKey(start),
+        end: localDateKey(end),
+      };
     }
 
     if (datePreset === "CUSTOM") {
-      return { start: fromDate, end: toDate };
+      return {
+        start: fromDate,
+        end: toDate,
+      };
     }
 
-    return { start: "", end: "" };
+    return {
+      start: "",
+      end: "",
+    };
   }, [datePreset, fromDate, toDate]);
 
   const filteredTrades = useMemo(() => {
     const searchText = search.trim().toLowerCase();
 
-    const filtered = trades.filter((trade: any) => {
+    const filtered = trades.filter((trade) => {
       const symbol = String(trade.symbol || "").toLowerCase();
       const strategy = String(trade.strategy || "").toLowerCase();
       const broker = String(trade.broker || "").toLowerCase();
       const account = String(trade.account || "").toLowerCase();
+
       const direction = getDirection(trade).toUpperCase();
       const profit = n(trade.profit);
       const tradeDate = normalizeDate(trade.date);
@@ -202,16 +295,27 @@ export default function TradeHistory() {
         broker.includes(searchText) ||
         account.includes(searchText);
 
-      const matchesSide = sideFilter === "ALL" || direction === sideFilter;
+      const matchesSide =
+        sideFilter === "ALL" ||
+        direction === sideFilter;
+
       const matchesStrategy =
-        strategyFilter === "ALL" || String(trade.strategy || "") === strategyFilter;
+        strategyFilter === "ALL" ||
+        String(trade.strategy || "") === strategyFilter;
+
       const matchesResult =
         resultFilter === "ALL" ||
         (resultFilter === "WIN" && profit > 0) ||
         (resultFilter === "LOSS" && profit < 0) ||
         (resultFilter === "BREAKEVEN" && profit === 0);
-      const matchesStart = !presetRange.start || tradeDate >= presetRange.start;
-      const matchesEnd = !presetRange.end || tradeDate <= presetRange.end;
+
+      const matchesStart =
+        !presetRange.start ||
+        tradeDate >= presetRange.start;
+
+      const matchesEnd =
+        !presetRange.end ||
+        tradeDate <= presetRange.end;
 
       return (
         matchesSearch &&
@@ -223,7 +327,7 @@ export default function TradeHistory() {
       );
     });
 
-    return filtered.sort((a: any, b: any) => {
+    return filtered.sort((a, b) => {
       let firstValue: string | number;
       let secondValue: string | number;
 
@@ -232,46 +336,65 @@ export default function TradeHistory() {
           firstValue = new Date(a.date).getTime() || 0;
           secondValue = new Date(b.date).getTime() || 0;
           break;
+
         case "symbol":
           firstValue = String(a.symbol || "").toUpperCase();
           secondValue = String(b.symbol || "").toUpperCase();
           break;
+
         case "side":
           firstValue = getDirection(a);
           secondValue = getDirection(b);
           break;
+
         case "quantity":
           firstValue = n(a.quantity);
           secondValue = n(b.quantity);
           break;
+
         case "entry":
           firstValue = n(a.entry);
           secondValue = n(b.entry);
           break;
+
         case "exit":
           firstValue = n(a.exit);
           secondValue = n(b.exit);
           break;
+
         case "profit":
           firstValue = n(a.profit);
           secondValue = n(b.profit);
           break;
+
         case "rMultiple":
           firstValue = getRMultiple(a);
           secondValue = getRMultiple(b);
           break;
+
         default:
           firstValue = 0;
           secondValue = 0;
       }
 
-      if (typeof firstValue === "string" && typeof secondValue === "string") {
-        const comparison = firstValue.localeCompare(secondValue);
-        return sortDirection === "asc" ? comparison : -comparison;
+      if (
+        typeof firstValue === "string" &&
+        typeof secondValue === "string"
+      ) {
+        const comparison =
+          firstValue.localeCompare(secondValue);
+
+        return sortDirection === "asc"
+          ? comparison
+          : -comparison;
       }
 
-      const comparison = Number(firstValue) - Number(secondValue);
-      return sortDirection === "asc" ? comparison : -comparison;
+      const comparison =
+        Number(firstValue) - Number(secondValue);
+
+      return sortDirection === "asc"
+        ? comparison
+        : -comparison;
     });
   }, [
     trades,
@@ -289,14 +412,17 @@ export default function TradeHistory() {
     let wins = 0;
     let losses = 0;
 
-    filteredTrades.forEach((trade: any) => {
+    filteredTrades.forEach((trade) => {
       const profit = n(trade.profit);
+
       netPnl += profit;
+
       if (profit > 0) wins++;
       if (profit < 0) losses++;
     });
 
     const total = filteredTrades.length;
+
     return {
       total,
       wins,
@@ -308,20 +434,25 @@ export default function TradeHistory() {
 
   function changeSort(field: SortField) {
     if (sortField === field) {
-      setSortDirection((current) => (current === "asc" ? "desc" : "asc"));
+      setSortDirection((current) =>
+        current === "asc" ? "desc" : "asc"
+      );
       return;
     }
+
     setSortField(field);
     setSortDirection("desc");
   }
 
   function sortIndicator(field: SortField) {
     if (sortField !== field) return "";
+
     return sortDirection === "asc" ? " ▲" : " ▼";
   }
 
   function selectDatePreset(preset: DatePreset) {
     setDatePreset(preset);
+
     if (preset !== "CUSTOM") {
       setFromDate("");
       setToDate("");
@@ -360,7 +491,7 @@ export default function TradeHistory() {
       "Account",
     ];
 
-    const rows = filteredTrades.map((trade: any) => [
+    const rows = filteredTrades.map((trade) => [
       normalizeDate(trade.date),
       trade.symbol || "",
       getDirection(trade),
@@ -375,20 +506,25 @@ export default function TradeHistory() {
     ]);
 
     const csv = [headers, ...rows]
-      .map((row) =>
-        row
-          .map((value: unknown) => `"${String(value).replace(/"/g, '""')}"`)
-          .join(",")
-      )
-      .join("\n");
+      .map((row) => row.map(csvCell).join(","))
+      .join("\r\n");
 
-    const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+    const blob = new Blob([csv], {
+      type: "text/csv;charset=utf-8;",
+    });
+
     const url = URL.createObjectURL(blob);
+
     const link = document.createElement("a");
+
     link.href = url;
     link.download = "edgelog-trades.csv";
+
+    document.body.appendChild(link);
     link.click();
-    URL.revokeObjectURL(url);
+    document.body.removeChild(link);
+
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
 
   function exportPDF() {
@@ -397,22 +533,26 @@ export default function TradeHistory() {
       return;
     }
 
-    const reportWindow = window.open("");
-    if (!reportWindow) return;
+    const reportWindow = window.open("", "_blank");
+
+    if (!reportWindow) {
+      alert("Please allow pop-ups to export the report.");
+      return;
+    }
 
     const rows = filteredTrades
       .map(
-        (trade: any) => `
+        (trade) => `
           <tr>
-            <td>${normalizeDate(trade.date)}</td>
-            <td>${String(trade.symbol || "")}</td>
-            <td>${getDirection(trade)}</td>
+            <td>${escapeHtml(normalizeDate(trade.date))}</td>
+            <td>${escapeHtml(trade.symbol)}</td>
+            <td>${escapeHtml(getDirection(trade))}</td>
             <td>${n(trade.quantity)}</td>
             <td>${formatPrice(trade.entry)}</td>
             <td>${formatPrice(trade.exit)}</td>
             <td>${formatMoney(trade.profit)}</td>
             <td>${getRMultiple(trade).toFixed(2)}R</td>
-            <td>${String(trade.strategy || "")}</td>
+            <td>${escapeHtml(trade.strategy || "")}</td>
           </tr>
         `
       )
@@ -423,17 +563,35 @@ export default function TradeHistory() {
         <head>
           <title>EdgeLog Trading Report</title>
           <style>
-            body { padding: 24px; font-family: Arial, sans-serif; color: #111827; }
+            body {
+              padding: 24px;
+              font-family: Arial, sans-serif;
+              color: #111827;
+            }
             h1 { margin-bottom: 4px; }
-            .summary { display: flex; gap: 24px; margin: 20px 0; }
-            table { width: 100%; border-collapse: collapse; font-size: 12px; }
-            th, td { border: 1px solid #d1d5db; padding: 8px; text-align: left; }
+            .summary {
+              display: flex;
+              gap: 24px;
+              margin: 20px 0;
+            }
+            table {
+              width: 100%;
+              border-collapse: collapse;
+              font-size: 12px;
+            }
+            th, td {
+              border: 1px solid #d1d5db;
+              padding: 8px;
+              text-align: left;
+            }
             th { background: #e5e7eb; }
           </style>
         </head>
         <body>
           <h1>EdgeLog Trading Performance Report</h1>
-          <div>Generated from the current filtered trade history.</div>
+          <div>
+            Generated from the current filtered trade history.
+          </div>
           <div class="summary">
             <strong>Trades: ${summary.total}</strong>
             <strong>Net P&amp;L: ${formatMoney(summary.netPnl)}</strong>
@@ -442,8 +600,15 @@ export default function TradeHistory() {
           <table>
             <thead>
               <tr>
-                <th>Date</th><th>Symbol</th><th>Direction</th><th>Quantity</th>
-                <th>Entry</th><th>Exit</th><th>Net P&amp;L</th><th>R</th><th>Strategy</th>
+                <th>Date</th>
+                <th>Symbol</th>
+                <th>Direction</th>
+                <th>Quantity</th>
+                <th>Entry</th>
+                <th>Exit</th>
+                <th>Net P&amp;L</th>
+                <th>R</th>
+                <th>Strategy</th>
               </tr>
             </thead>
             <tbody>${rows}</tbody>
@@ -453,6 +618,7 @@ export default function TradeHistory() {
     `);
 
     reportWindow.document.close();
+    reportWindow.focus();
     reportWindow.print();
   }
 
@@ -461,48 +627,139 @@ export default function TradeHistory() {
       <div className="border-b border-slate-800 p-5">
         <div className="flex flex-col gap-4 xl:flex-row xl:items-center xl:justify-between">
           <div>
-            <h2 className="text-xl font-bold">Trade History</h2>
+            <h2 className="text-xl font-bold">
+              Trade History
+            </h2>
+
             <p className="mt-1 text-sm text-slate-400">
-              Search, filter, analyze, and manage imported trades.
+              Search, filter, analyze, and review your trades.
+            </p>
+
+            <p className="mt-2 text-xs text-emerald-400">
+              Protected mode: trade deletion is temporarily disabled.
             </p>
           </div>
 
           <div className="flex flex-wrap gap-2">
-            <button type="button" onClick={exportCSV} className="rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-3 py-2 text-sm font-semibold text-emerald-400 hover:bg-emerald-500/20">
+            <button
+              type="button"
+              onClick={exportCSV}
+              className="rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-3 py-2 text-sm font-semibold text-emerald-400 hover:bg-emerald-500/20"
+            >
               Export CSV
             </button>
-            <button type="button" onClick={exportPDF} className="rounded-lg border border-purple-500/40 bg-purple-500/10 px-3 py-2 text-sm font-semibold text-purple-300 hover:bg-purple-500/20">
+
+            <button
+              type="button"
+              onClick={exportPDF}
+              className="rounded-lg border border-purple-500/40 bg-purple-500/10 px-3 py-2 text-sm font-semibold text-purple-300 hover:bg-purple-500/20"
+            >
               Export PDF
             </button>
-            <button type="button" onClick={deleteDuplicates} className="rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-sm font-semibold text-amber-300 hover:bg-amber-500/20">
-              Remove Duplicates
+
+            <button
+              type="button"
+              onClick={reviewDuplicates}
+              className="rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-sm font-semibold text-amber-300 hover:bg-amber-500/20"
+            >
+              Review Duplicates
             </button>
-            <button type="button" onClick={clearEverything} className="rounded-lg border border-red-500/40 bg-red-500/10 px-3 py-2 text-sm font-semibold text-red-400 hover:bg-red-500/20">
-              Clear All
+
+            <button
+              type="button"
+              disabled
+              title="Temporarily disabled to protect trading records"
+              className="cursor-not-allowed rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-sm font-semibold text-slate-500"
+            >
+              Clear All Disabled
             </button>
           </div>
         </div>
 
+        {possibleDuplicateCount > 0 && (
+          <div className="mt-4 rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-sm text-amber-300">
+            {possibleDuplicateCount} records have matching trade details.
+            They are highlighted for review. No records have been removed.
+          </div>
+        )}
+
         <div className="mt-5 grid grid-cols-2 gap-3 lg:grid-cols-5">
-          <SummaryCard label="Filtered Trades" value={String(summary.total)} />
-          <SummaryCard label="Wins" value={String(summary.wins)} color="text-emerald-400" />
-          <SummaryCard label="Losses" value={String(summary.losses)} color="text-red-400" />
-          <SummaryCard label="Win Rate" value={`${summary.winRate.toFixed(1)}%`} color="text-sky-400" />
-          <SummaryCard label="Net P&L" value={formatMoney(summary.netPnl)} color={summary.netPnl >= 0 ? "text-emerald-400" : "text-red-400"} />
+          <SummaryCard
+            label="Filtered Trades"
+            value={String(summary.total)}
+          />
+
+          <SummaryCard
+            label="Wins"
+            value={String(summary.wins)}
+            color="text-emerald-400"
+          />
+
+          <SummaryCard
+            label="Losses"
+            value={String(summary.losses)}
+            color="text-red-400"
+          />
+
+          <SummaryCard
+            label="Win Rate"
+            value={`${summary.winRate.toFixed(1)}%`}
+            color="text-sky-400"
+          />
+
+          <SummaryCard
+            label="Net P&L"
+            value={formatMoney(summary.netPnl)}
+            color={
+              summary.netPnl >= 0
+                ? "text-emerald-400"
+                : "text-red-400"
+            }
+          />
         </div>
 
         <div className="mt-5 grid gap-3 md:grid-cols-2 xl:grid-cols-4">
-          <input type="search" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search symbol, strategy, broker..." className="rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-sm text-white outline-none placeholder:text-slate-500 focus:border-emerald-500" />
-          <select value={sideFilter} onChange={(event) => setSideFilter(event.target.value)} className="rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-sm text-white outline-none focus:border-emerald-500">
+          <input
+            type="search"
+            aria-label="Search trades"
+            value={search}
+            onChange={(event) => setSearch(event.target.value)}
+            placeholder="Search symbol, strategy, broker..."
+            className="rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-sm text-white outline-none placeholder:text-slate-500 focus:border-emerald-500"
+          />
+
+          <select
+            aria-label="Filter trade direction"
+            value={sideFilter}
+            onChange={(event) => setSideFilter(event.target.value)}
+            className="rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-sm text-white outline-none focus:border-emerald-500"
+          >
             <option value="ALL">All directions</option>
             <option value="LONG">Long only</option>
             <option value="SHORT">Short only</option>
           </select>
-          <select value={strategyFilter} onChange={(event) => setStrategyFilter(event.target.value)} className="rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-sm text-white outline-none focus:border-emerald-500">
+
+          <select
+            aria-label="Filter trading strategy"
+            value={strategyFilter}
+            onChange={(event) => setStrategyFilter(event.target.value)}
+            className="rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-sm text-white outline-none focus:border-emerald-500"
+          >
             <option value="ALL">All strategies</option>
-            {strategies.map((strategy) => <option key={strategy} value={strategy}>{strategy}</option>)}
+
+            {strategies.map((strategy) => (
+              <option key={strategy} value={strategy}>
+                {strategy}
+              </option>
+            ))}
           </select>
-          <select value={resultFilter} onChange={(event) => setResultFilter(event.target.value)} className="rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-sm text-white outline-none focus:border-emerald-500">
+
+          <select
+            aria-label="Filter trade result"
+            value={resultFilter}
+            onChange={(event) => setResultFilter(event.target.value)}
+            className="rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-sm text-white outline-none focus:border-emerald-500"
+          >
             <option value="ALL">All results</option>
             <option value="WIN">Winners</option>
             <option value="LOSS">Losers</option>
@@ -511,18 +768,20 @@ export default function TradeHistory() {
         </div>
 
         <div className="mt-4 flex flex-wrap gap-2">
-          {[
-            ["ALL", "All Dates"],
-            ["TODAY", "Today"],
-            ["THIS_WEEK", "This Week"],
-            ["THIS_MONTH", "This Month"],
-            ["LAST_MONTH", "Last Month"],
-            ["CUSTOM", "Custom"],
-          ].map(([value, label]) => (
+          {(
+            [
+              ["ALL", "All Dates"],
+              ["TODAY", "Today"],
+              ["THIS_WEEK", "This Week"],
+              ["THIS_MONTH", "This Month"],
+              ["LAST_MONTH", "Last Month"],
+              ["CUSTOM", "Custom"],
+            ] as [DatePreset, string][]
+          ).map(([value, label]) => (
             <button
               key={value}
               type="button"
-              onClick={() => selectDatePreset(value as DatePreset)}
+              onClick={() => selectDatePreset(value)}
               className={[
                 "rounded-lg border px-3 py-2 text-sm font-medium",
                 datePreset === value
@@ -534,7 +793,11 @@ export default function TradeHistory() {
             </button>
           ))}
 
-          <button type="button" onClick={resetFilters} className="rounded-lg border border-slate-600 bg-slate-800 px-3 py-2 text-sm font-semibold text-white hover:bg-slate-700">
+          <button
+            type="button"
+            onClick={resetFilters}
+            className="rounded-lg border border-slate-600 bg-slate-800 px-3 py-2 text-sm font-semibold text-white hover:bg-slate-700"
+          >
             Reset Filters
           </button>
         </div>
@@ -543,11 +806,24 @@ export default function TradeHistory() {
           <div className="mt-4 grid gap-3 sm:grid-cols-2">
             <label className="text-sm text-slate-400">
               From Date
-              <input type="date" value={fromDate} onChange={(event) => setFromDate(event.target.value)} className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-white outline-none focus:border-emerald-500" />
+
+              <input
+                type="date"
+                value={fromDate}
+                onChange={(event) => setFromDate(event.target.value)}
+                className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-white outline-none focus:border-emerald-500"
+              />
             </label>
+
             <label className="text-sm text-slate-400">
               To Date
-              <input type="date" value={toDate} onChange={(event) => setToDate(event.target.value)} className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-white outline-none focus:border-emerald-500" />
+
+              <input
+                type="date"
+                value={toDate}
+                onChange={(event) => setToDate(event.target.value)}
+                className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-white outline-none focus:border-emerald-500"
+              />
             </label>
           </div>
         )}
@@ -557,22 +833,70 @@ export default function TradeHistory() {
         <table className="min-w-[1150px] w-full text-left text-sm">
           <thead className="bg-slate-900 text-xs uppercase tracking-wider text-slate-400">
             <tr>
-              <SortableHeader label="Date" onClick={() => changeSort("date")} indicator={sortIndicator("date")} />
-              <SortableHeader label="Symbol" onClick={() => changeSort("symbol")} indicator={sortIndicator("symbol")} />
-              <SortableHeader label="Direction" onClick={() => changeSort("side")} indicator={sortIndicator("side")} />
-              <SortableHeader label="Quantity" onClick={() => changeSort("quantity")} indicator={sortIndicator("quantity")} />
-              <SortableHeader label="Entry" onClick={() => changeSort("entry")} indicator={sortIndicator("entry")} />
-              <SortableHeader label="Exit" onClick={() => changeSort("exit")} indicator={sortIndicator("exit")} />
-              <SortableHeader label="Net P&L" onClick={() => changeSort("profit")} indicator={sortIndicator("profit")} />
-              <SortableHeader label="R" onClick={() => changeSort("rMultiple")} indicator={sortIndicator("rMultiple")} />
-              <th className="px-4 py-3 font-medium">Strategy</th>
-              <th className="px-4 py-3 font-medium">Broker</th>
-              <th className="px-4 py-3 text-right font-medium">Action</th>
+              <SortableHeader
+                label="Date"
+                onClick={() => changeSort("date")}
+                indicator={sortIndicator("date")}
+              />
+
+              <SortableHeader
+                label="Symbol"
+                onClick={() => changeSort("symbol")}
+                indicator={sortIndicator("symbol")}
+              />
+
+              <SortableHeader
+                label="Direction"
+                onClick={() => changeSort("side")}
+                indicator={sortIndicator("side")}
+              />
+
+              <SortableHeader
+                label="Quantity"
+                onClick={() => changeSort("quantity")}
+                indicator={sortIndicator("quantity")}
+              />
+
+              <SortableHeader
+                label="Entry"
+                onClick={() => changeSort("entry")}
+                indicator={sortIndicator("entry")}
+              />
+
+              <SortableHeader
+                label="Exit"
+                onClick={() => changeSort("exit")}
+                indicator={sortIndicator("exit")}
+              />
+
+              <SortableHeader
+                label="Net P&L"
+                onClick={() => changeSort("profit")}
+                indicator={sortIndicator("profit")}
+              />
+
+              <SortableHeader
+                label="R"
+                onClick={() => changeSort("rMultiple")}
+                indicator={sortIndicator("rMultiple")}
+              />
+
+              <th className="px-4 py-3 font-medium">
+                Strategy
+              </th>
+
+              <th className="px-4 py-3 font-medium">
+                Broker
+              </th>
+
+              <th className="px-4 py-3 text-right font-medium">
+                Action
+              </th>
             </tr>
           </thead>
 
           <tbody className="divide-y divide-slate-800">
-            {filteredTrades.map((trade: any, index: number) => {
+            {filteredTrades.map((trade, index) => {
               const duplicate = isDuplicate(trade);
               const profit = n(trade.profit);
               const direction = getDirection(trade);
@@ -580,48 +904,105 @@ export default function TradeHistory() {
 
               return (
                 <tr
-                  key={`${trade.id || "no-id"}-${tradeKey(trade)}-${index}`}
-                  className={duplicate ? "bg-red-950/30 hover:bg-red-950/50" : "hover:bg-slate-900/70"}
+                  key={`${trade.id}-${trade.sourceKey || index}`}
+                  className={
+                    duplicate
+                      ? "bg-amber-950/30 hover:bg-amber-950/50"
+                      : "hover:bg-slate-900/70"
+                  }
                 >
-                  <td className="whitespace-nowrap px-4 py-3 text-slate-400">{normalizeDate(trade.date)}</td>
+                  <td className="whitespace-nowrap px-4 py-3 text-slate-400">
+                    {normalizeDate(trade.date)}
+                  </td>
+
                   <td className="px-4 py-3">
                     <div className="font-bold text-white">
                       {trade.symbol || "UNKNOWN"}
-                      {duplicate && <span className="ml-2 text-amber-400" title="Possible duplicate">⚠</span>}
+
+                      {duplicate && (
+                        <span
+                          className="ml-2 text-amber-400"
+                          title="Possible duplicate. Review before taking action."
+                          aria-label="Possible duplicate trade"
+                        >
+                          ⚠
+                        </span>
+                      )}
                     </div>
                   </td>
+
                   <td className="px-4 py-3">
-                    <span className={[
-                      "rounded-full px-2.5 py-1 text-xs font-semibold",
-                      direction.toUpperCase() === "LONG"
-                        ? "bg-emerald-500/10 text-emerald-400"
-                        : direction.toUpperCase() === "SHORT"
-                          ? "bg-red-500/10 text-red-400"
-                          : "bg-slate-800 text-slate-300",
-                    ].join(" ")}>
+                    <span
+                      className={[
+                        "rounded-full px-2.5 py-1 text-xs font-semibold",
+                        direction.toUpperCase() === "LONG"
+                          ? "bg-emerald-500/10 text-emerald-400"
+                          : direction.toUpperCase() === "SHORT"
+                            ? "bg-red-500/10 text-red-400"
+                            : "bg-slate-800 text-slate-300",
+                      ].join(" ")}
+                    >
                       {direction}
                     </span>
                   </td>
-                  <td className="px-4 py-3 text-slate-300">{n(trade.quantity)}</td>
-                  <td className="px-4 py-3 text-slate-300">{formatPrice(trade.entry)}</td>
-                  <td className="px-4 py-3 text-slate-300">{formatPrice(trade.exit)}</td>
-                  <td className={[
-                    "px-4 py-3 font-bold",
-                    profit > 0 ? "text-emerald-400" : profit < 0 ? "text-red-400" : "text-slate-300",
-                  ].join(" ")}>
-                    {profit > 0 ? "+" : ""}{formatMoney(profit)}
+
+                  <td className="px-4 py-3 text-slate-300">
+                    {n(trade.quantity)}
                   </td>
-                  <td className={[
-                    "px-4 py-3 font-semibold",
-                    rMultiple > 0 ? "text-emerald-400" : rMultiple < 0 ? "text-red-400" : "text-slate-400",
-                  ].join(" ")}>
-                    {n(trade.risk) > 0 ? `${rMultiple.toFixed(2)}R` : "N/A"}
+
+                  <td className="px-4 py-3 text-slate-300">
+                    {formatPrice(trade.entry)}
                   </td>
-                  <td className="px-4 py-3 text-slate-300">{trade.strategy || "Unspecified"}</td>
-                  <td className="px-4 py-3 text-slate-400">{trade.broker || "Unknown"}</td>
+
+                  <td className="px-4 py-3 text-slate-300">
+                    {formatPrice(trade.exit)}
+                  </td>
+
+                  <td
+                    className={[
+                      "px-4 py-3 font-bold",
+                      profit > 0
+                        ? "text-emerald-400"
+                        : profit < 0
+                          ? "text-red-400"
+                          : "text-slate-300",
+                    ].join(" ")}
+                  >
+                    {profit > 0 ? "+" : ""}
+                    {formatMoney(profit)}
+                  </td>
+
+                  <td
+                    className={[
+                      "px-4 py-3 font-semibold",
+                      rMultiple > 0
+                        ? "text-emerald-400"
+                        : rMultiple < 0
+                          ? "text-red-400"
+                          : "text-slate-400",
+                    ].join(" ")}
+                  >
+                    {n(trade.risk) > 0
+                      ? `${rMultiple.toFixed(2)}R`
+                      : "N/A"}
+                  </td>
+
+                  <td className="px-4 py-3 text-slate-300">
+                    {trade.strategy || "Unspecified"}
+                  </td>
+
+                  <td className="px-4 py-3 text-slate-400">
+                    {trade.broker || "Unknown"}
+                  </td>
+
                   <td className="px-4 py-3 text-right">
-                    <button type="button" onClick={() => deleteTrade(trade)} className="rounded-lg border border-red-500/40 bg-red-500/10 px-3 py-1.5 text-xs font-semibold text-red-400 hover:bg-red-500/20">
-                      Delete
+                    <button
+                      type="button"
+                      onClick={deletionDisabled}
+                      className="cursor-not-allowed rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs font-semibold text-slate-500"
+                      title="Trade deletion is temporarily disabled"
+                    >
+                      Delete Disabled
                     </button>
                   </td>
                 </tr>
@@ -630,7 +1011,10 @@ export default function TradeHistory() {
 
             {filteredTrades.length === 0 && (
               <tr>
-                <td colSpan={11} className="px-4 py-12 text-center text-slate-500">
+                <td
+                  colSpan={11}
+                  className="px-4 py-12 text-center text-slate-500"
+                >
                   No trades match the selected filters.
                 </td>
               </tr>
@@ -653,8 +1037,13 @@ function SummaryCard({
 }) {
   return (
     <div className="rounded-xl border border-slate-800 bg-slate-900 px-4 py-3">
-      <div className="text-xs text-slate-500">{label}</div>
-      <div className={`mt-1 text-lg font-bold ${color}`}>{value}</div>
+      <div className="text-xs text-slate-500">
+        {label}
+      </div>
+
+      <div className={`mt-1 text-lg font-bold ${color}`}>
+        {value}
+      </div>
     </div>
   );
 }
@@ -670,8 +1059,13 @@ function SortableHeader({
 }) {
   return (
     <th className="px-4 py-3 font-medium">
-      <button type="button" onClick={onClick} className="whitespace-nowrap hover:text-white">
-        {label}{indicator}
+      <button
+        type="button"
+        onClick={onClick}
+        className="whitespace-nowrap hover:text-white"
+      >
+        {label}
+        {indicator}
       </button>
     </th>
   );
