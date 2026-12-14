@@ -1,600 +1,1245 @@
 "use client";
 
-import { useState } from "react";
-import { useTrades } from "../context/TradesContext";
+import { useMemo, useState } from "react";
+import {
+  useTrades,
+  type Trade,
+} from "../context/TradesContext";
 
 type BrokerType = "DAS" | "IBKR" | "Thinkorswim";
+type Side = "Buy" | "Sell";
+type Direction = "Long" | "Short";
 
 type Execution = {
   id: string;
   date: string;
   symbol: string;
-  side: "Buy" | "Sell";
+  side: Side;
   quantity: number;
   price: number;
   broker: BrokerType;
   account: string;
-  route?: string;
-  commission?: number;
-  fees?: number;
+  route: string;
+  commission: number;
+  fees: number;
+  orderId: string;
+  originalIndex: number;
 };
 
-type BuiltTrade = {
-  id: string;
-  date: string;
+type BuiltTrade = Trade & {
   entryDate: string;
   exitDate: string;
-  symbol: string;
-  side: "Buy" | "Sell";
-  direction: "Long" | "Short";
-  quantity: number;
-  entry: number;
-  exit: number;
-  profit: number;
+  direction: Direction;
   grossProfit: number;
   commission: number;
   fees: number;
-  ecnFees: number;
-  risk: number;
-  strategy: string;
+  sourceKey: string;
   broker: BrokerType;
   account: string;
   route: string;
   source: string;
-  open?: boolean;
+  open: boolean;
 };
 
-export default function CSVImport() {
-  const { trades, setTrades } = useTrades() as any;
+type ParseResult = {
+  executions: Execution[];
+  warnings: string[];
+  skippedRows: number;
+};
 
-  const [fileName, setFileName] = useState("");
-  const [brokerType, setBrokerType] = useState<BrokerType>("DAS");
-  const [tradingDate, setTradingDate] = useState(
-    new Date().toISOString().slice(0, 10)
-  );
-  const [previewTrades, setPreviewTrades] = useState<BuiltTrade[]>([]);
-  const [importWarnings, setImportWarnings] = useState<string[]>([]);
-  const [lastImportMessage, setLastImportMessage] = useState("");
+type Position = {
+  symbol: string;
+  account: string;
+  broker: BrokerType;
+  direction: Direction;
+  quantity: number;
+  entryQuantity: number;
+  entryValue: number;
+  exitValue: number;
+  closedQuantity: number;
+  averageEntry: number;
+  grossProfit: number;
+  commission: number;
+  fees: number;
+  entryDate: string;
+  exitDate: string;
+  route: string;
+  executionIds: string[];
+};
 
-  function n(v: any) {
-    const raw = String(v || "").trim();
-    const negative = raw.includes("(") && raw.includes(")");
-    const x = Number(raw.replace(/[$,()]/g, ""));
+function numberValue(value: unknown): number {
+  const raw = String(value ?? "").trim();
 
-    if (!Number.isFinite(x)) return 0;
+  if (!raw) return 0;
 
-    return negative ? -x : x;
+  const negative =
+    raw.startsWith("(") && raw.endsWith(")");
+
+  const cleaned = raw.replace(/[$,()]/g, "");
+
+  const result = Number(cleaned);
+
+  if (!Number.isFinite(result)) return 0;
+
+  return negative ? -result : result;
+}
+
+function money(value: number): string {
+  return value.toLocaleString("en-US", {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  });
+}
+
+function normalizeHeader(value: string): string {
+  return value
+    .replace(/\uFEFF/g, "")
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]/g, "");
+}
+
+function getValue(
+  row: Record<string, string>,
+  names: string[]
+): string {
+  for (const name of names) {
+    const value = row[normalizeHeader(name)];
+
+    if (value !== undefined && value !== "") {
+      return value;
+    }
   }
 
-  function normalizeHeader(h: string) {
-    return h.trim().replace(/\uFEFF/g, "");
+  return "";
+}
+
+function normalizeSide(value: unknown): Side | null {
+  const side = String(value ?? "")
+    .trim()
+    .toUpperCase();
+
+  if (
+    side === "B" ||
+    side === "BUY" ||
+    side === "BOT" ||
+    side.includes("BUY")
+  ) {
+    return "Buy";
   }
 
-  function detectSeparator(text: string) {
-    const firstLine = text.split(/\r?\n/)[0] || "";
-
-    if (firstLine.includes("\t")) return "\t";
-    if (firstLine.includes(";")) return ";";
-
-    return ",";
+  if (
+    side === "S" ||
+    side === "SS" ||
+    side === "SELL" ||
+    side === "SLD" ||
+    side.includes("SELL")
+  ) {
+    return "Sell";
   }
 
-  function parseCSVLine(line: string, separator: string) {
-    const result: string[] = [];
-    let current = "";
-    let inQuotes = false;
+  return null;
+}
 
-    for (let i = 0; i < line.length; i++) {
-      const char = line[i];
-      const next = line[i + 1];
+function detectSeparator(text: string): string {
+  const firstLine = text.split(/\r?\n/)[0] || "";
 
-      if (char === '"' && inQuotes && next === '"') {
-        current += '"';
+  const candidates = [",", "\t", ";"];
+
+  let best = ",";
+  let bestCount = -1;
+
+  for (const separator of candidates) {
+    const count = firstLine.split(separator).length - 1;
+
+    if (count > bestCount) {
+      bestCount = count;
+      best = separator;
+    }
+  }
+
+  return best;
+}
+
+function parseDelimited(
+  text: string,
+  separator: string
+): string[][] {
+  const rows: string[][] = [];
+
+  let row: string[] = [];
+  let field = "";
+  let quoted = false;
+
+  for (let i = 0; i < text.length; i++) {
+    const char = text[i];
+    const next = text[i + 1];
+
+    if (char === '"') {
+      if (quoted && next === '"') {
+        field += '"';
         i++;
-      } else if (char === '"') {
-        inQuotes = !inQuotes;
-      } else if (char === separator && !inQuotes) {
-        result.push(current.trim());
-        current = "";
       } else {
-        current += char;
+        quoted = !quoted;
       }
+
+      continue;
     }
 
-    result.push(current.trim());
-
-    return result;
-  }
-
-  function buildLocalDateTime(date: string, time: string) {
-    const cleanDate = date || new Date().toISOString().slice(0, 10);
-    const cleanTime = String(time || "00:00:00").trim();
-
-    const parts = cleanTime.split(":");
-
-    const hh = String(parts[0] || "00").padStart(2, "0");
-    const mm = String(parts[1] || "00").padStart(2, "0");
-    const ss = String(parts[2] || "00").padStart(2, "0");
-
-    return `${cleanDate}T${hh}:${mm}:${ss}`;
-  }
-
-  function parseDate(raw: any) {
-    if (!raw) return null;
-
-    const value = String(raw).trim();
-
-    if (/^\d{4}-\d{2}-\d{2}/.test(value)) {
-      return value.slice(0, 19);
+    if (char === separator && !quoted) {
+      row.push(field.trim());
+      field = "";
+      continue;
     }
 
-    const d = new Date(value);
-
-    if (isNaN(d.getTime())) return null;
-
-    const yyyy = d.getFullYear();
-    const mm = String(d.getMonth() + 1).padStart(2, "0");
-    const dd = String(d.getDate()).padStart(2, "0");
-    const hh = String(d.getHours()).padStart(2, "0");
-    const min = String(d.getMinutes()).padStart(2, "0");
-    const ss = String(d.getSeconds()).padStart(2, "0");
-
-    return `${yyyy}-${mm}-${dd}T${hh}:${min}:${ss}`;
-  }
-
-  function getValue(obj: any, keys: string[]) {
-    for (const key of keys) {
-      if (obj[key] !== undefined && obj[key] !== "") {
-        return obj[key];
+    if (
+      (char === "\n" || char === "\r") &&
+      !quoted
+    ) {
+      if (char === "\r" && next === "\n") {
+        i++;
       }
+
+      row.push(field.trim());
+
+      if (row.some((value) => value !== "")) {
+        rows.push(row);
+      }
+
+      row = [];
+      field = "";
+      continue;
     }
 
-    return "";
+    field += char;
   }
 
-  function normalizeSide(value: any): "Buy" | "Sell" | "UNKNOWN" {
-    const s = String(value || "").trim().toUpperCase();
+  row.push(field.trim());
 
-    if (s === "B" || s === "BUY" || s === "BOT") return "Buy";
-    if (s === "S" || s === "SELL" || s === "SLD") return "Sell";
-    if (s.includes("BUY")) return "Buy";
-    if (s.includes("SELL")) return "Sell";
-
-    return "UNKNOWN";
+  if (row.some((value) => value !== "")) {
+    rows.push(row);
   }
 
-  function parseExecutions(text: string): Execution[] {
-    const separator = detectSeparator(text);
+  return rows;
+}
 
-    const lines = text
-      .split(/\r?\n/)
-      .map((x) => x.trim())
-      .filter(Boolean);
+function validDate(value: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) {
+    return false;
+  }
 
-    if (lines.length < 2) return [];
+  const date = new Date(`${value}T12:00:00`);
 
-    const headers = parseCSVLine(lines[0], separator).map(normalizeHeader);
-    const executions: Execution[] = [];
+  return (
+    !Number.isNaN(date.getTime()) &&
+    date.getFullYear() === Number(value.slice(0, 4)) &&
+    date.getMonth() + 1 === Number(value.slice(5, 7)) &&
+    date.getDate() === Number(value.slice(8, 10))
+  );
+}
 
-    for (const line of lines.slice(1)) {
-      const values = parseCSVLine(line, separator);
-      const obj: any = {};
+function localDateTime(
+  date: string,
+  time: string
+): string {
+  const cleaned = String(time || "00:00:00")
+    .trim()
+    .split(" ")[0];
 
-      headers.forEach((h, i) => {
-        obj[h] = values[i]?.trim() || "";
+  const match = cleaned.match(
+    /^(\d{1,2}):(\d{2})(?::(\d{2}))?/
+  );
+
+  if (!match) {
+    return `${date}T00:00:00`;
+  }
+
+  const hh = match[1].padStart(2, "0");
+  const mm = match[2];
+  const ss = match[3] || "00";
+
+  return `${date}T${hh}:${mm}:${ss}`;
+}
+
+function parseOtherDate(
+  value: string,
+  fallbackDate: string
+): string {
+  const raw = value.trim();
+
+  if (!raw) {
+    return `${fallbackDate}T00:00:00`;
+  }
+
+  if (/^\d{4}-\d{2}-\d{2}/.test(raw)) {
+    const date = raw.slice(0, 10);
+
+    if (validDate(date)) {
+      const timeMatch = raw.match(
+        /(\d{1,2}):(\d{2})(?::(\d{2}))?/
+      );
+
+      if (timeMatch) {
+        return localDateTime(
+          date,
+          timeMatch[0]
+        );
+      }
+
+      return `${date}T00:00:00`;
+    }
+  }
+
+  if (/^\d{1,2}:\d{2}/.test(raw)) {
+    return localDateTime(fallbackDate, raw);
+  }
+
+  const parsed = new Date(raw);
+
+  if (!Number.isNaN(parsed.getTime())) {
+    const yyyy = parsed.getFullYear();
+    const mm = String(parsed.getMonth() + 1).padStart(2, "0");
+    const dd = String(parsed.getDate()).padStart(2, "0");
+
+    return localDateTime(
+      `${yyyy}-${mm}-${dd}`,
+      `${String(parsed.getHours()).padStart(2, "0")}:` +
+        `${String(parsed.getMinutes()).padStart(2, "0")}:` +
+        `${String(parsed.getSeconds()).padStart(2, "0")}`
+    );
+  }
+
+  return `${fallbackDate}T00:00:00`;
+}
+
+function stableHash(value: string): string {
+  let hash = 2166136261;
+
+  for (let i = 0; i < value.length; i++) {
+    hash ^= value.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+
+  return (hash >>> 0).toString(36);
+}
+
+function executionIdentity(
+  execution: Execution
+): string {
+  return [
+    execution.date,
+    execution.symbol,
+    execution.side,
+    execution.quantity,
+    execution.price,
+    execution.account,
+    execution.orderId,
+    execution.originalIndex,
+  ].join("|");
+}
+
+function tradeIdentity(trade: Trade): string {
+  return [
+    String(trade.broker || "").trim().toUpperCase(),
+    String(trade.account || "").trim().toUpperCase(),
+    String(trade.date || "").slice(0, 19),
+    String(trade.symbol || "").trim().toUpperCase(),
+    String(trade.direction || trade.side || "")
+      .trim()
+      .toUpperCase(),
+    numberValue(trade.quantity),
+    numberValue(trade.entry).toFixed(4),
+    numberValue(trade.exit).toFixed(4),
+    numberValue(trade.profit).toFixed(2),
+    Boolean(trade.open),
+  ].join("|");
+}
+
+function parseExecutions(
+  text: string,
+  broker: BrokerType,
+  tradingDate: string
+): ParseResult {
+  const warnings: string[] = [];
+  const executions: Execution[] = [];
+
+  let skippedRows = 0;
+
+  const separator = detectSeparator(text);
+  const rows = parseDelimited(text, separator);
+
+  if (rows.length < 2) {
+    return {
+      executions: [],
+      warnings: ["The file contains no execution rows."],
+      skippedRows: 0,
+    };
+  }
+
+  const headers = rows[0].map(normalizeHeader);
+
+  const required =
+    broker === "DAS"
+      ? ["time", "symbol", "side", "price", "qty"]
+      : ["symbol"];
+
+  const missing = required.filter(
+    (name) => !headers.includes(name)
+  );
+
+  if (missing.length > 0) {
+    return {
+      executions: [],
+      warnings: [
+        `Missing required columns: ${missing.join(", ")}.`,
+      ],
+      skippedRows: rows.length - 1,
+    };
+  }
+
+  rows.slice(1).forEach((values, index) => {
+    const row: Record<string, string> = {};
+
+    headers.forEach((header, column) => {
+      row[header] = values[column] || "";
+    });
+
+    const side = normalizeSide(
+      getValue(row, [
+        "Side",
+        "Action",
+        "Buy/Sell",
+      ])
+    );
+
+    const symbol = getValue(row, [
+      "Symbol",
+      "Ticker",
+      "Underlying",
+      "Instrument",
+    ])
+      .trim()
+      .toUpperCase();
+
+    const quantity = numberValue(
+      getValue(row, [
+        "Qty",
+        "Quantity",
+        "Shares",
+      ])
+    );
+
+    const price = numberValue(
+      getValue(row, [
+        "Price",
+        "Avg Price",
+        "Execution Price",
+      ])
+    );
+
+    if (
+      !side ||
+      !symbol ||
+      quantity <= 0 ||
+      price <= 0
+    ) {
+      skippedRows++;
+      return;
+    }
+
+    const rawDate =
+      broker === "DAS"
+        ? localDateTime(
+            tradingDate,
+            getValue(row, ["Time"])
+          )
+        : parseOtherDate(
+            getValue(row, [
+              "Date/Time",
+              "Date Time",
+              "Execution Time",
+              "Trade Date",
+              "Date",
+              "Time",
+            ]),
+            tradingDate
+          );
+
+    const account =
+      getValue(row, [
+        "Account",
+        "Acct",
+        "Account Number",
+      ]) || "DEFAULT";
+
+    const orderId = getValue(row, [
+      "Cloid",
+      "Order ID",
+      "OrderId",
+      "Execution ID",
+    ]);
+
+    const execution: Execution = {
+      id: "",
+      date: rawDate,
+      symbol,
+      side,
+      quantity,
+      price,
+      broker,
+      account,
+      route: getValue(row, ["Route"]),
+      commission: numberValue(
+        getValue(row, [
+          "Commission",
+          "Commissions",
+        ])
+      ),
+      fees: numberValue(
+        getValue(row, [
+          "Fees",
+          "Fee",
+          "ECN",
+          "ECN Fees",
+        ])
+      ),
+      orderId,
+      originalIndex: index,
+    };
+
+    execution.id = stableHash(
+      executionIdentity(execution)
+    );
+
+    executions.push(execution);
+  });
+
+  if (skippedRows > 0) {
+    warnings.push(
+      `${skippedRows} execution row(s) were skipped because required values were missing or invalid.`
+    );
+  }
+
+  if (broker === "DAS") {
+    warnings.push(
+      "DAS Trade Log does not include commission or fee amounts in this format. Net P&L excludes any unreported expenses."
+    );
+  }
+
+  return {
+    executions,
+    warnings,
+    skippedRows,
+  };
+}
+
+function createPosition(
+  execution: Execution,
+  direction: Direction,
+  quantity: number,
+  allocatedCommission: number,
+  allocatedFees: number
+): Position {
+  return {
+    symbol: execution.symbol,
+    account: execution.account,
+    broker: execution.broker,
+    direction,
+    quantity,
+    entryQuantity: quantity,
+    entryValue: quantity * execution.price,
+    exitValue: 0,
+    closedQuantity: 0,
+    averageEntry: execution.price,
+    grossProfit: 0,
+    commission: allocatedCommission,
+    fees: allocatedFees,
+    entryDate: execution.date,
+    exitDate: "",
+    route: execution.route,
+    executionIds: [execution.id],
+  };
+}
+
+function buildTrades(
+  executions: Execution[]
+): {
+  trades: BuiltTrade[];
+  warnings: string[];
+} {
+  const trades: BuiltTrade[] = [];
+  const warnings: string[] = [];
+
+  const sorted = [...executions].sort((a, b) => {
+    const time = a.date.localeCompare(b.date);
+
+    if (time !== 0) return time;
+
+    return a.originalIndex - b.originalIndex;
+  });
+
+  const groups = new Map<string, Execution[]>();
+
+  for (const execution of sorted) {
+    const key = [
+      execution.broker,
+      execution.account,
+      execution.symbol,
+      execution.date.slice(0, 10),
+    ].join("|");
+
+    const group = groups.get(key) || [];
+    group.push(execution);
+    groups.set(key, group);
+  }
+
+  for (const group of groups.values()) {
+    let position: Position | null = null;
+
+    function finishPosition(open: boolean) {
+      if (!position) return;
+
+      const p = position;
+
+      const entry =
+        p.entryQuantity > 0
+          ? p.entryValue / p.entryQuantity
+          : 0;
+
+      const exit =
+        p.closedQuantity > 0
+          ? p.exitValue / p.closedQuantity
+          : 0;
+
+      const netProfit =
+        p.grossProfit - p.commission - p.fees;
+
+      const identity = [
+        p.broker,
+        p.account,
+        p.symbol,
+        p.direction,
+        p.entryDate,
+        p.exitDate,
+        p.entryQuantity,
+        ...p.executionIds,
+      ].join("|");
+
+      const sourceKey =
+        `edgelog-import-${stableHash(identity)}`;
+
+      trades.push({
+        id: sourceKey,
+        sourceKey,
+        date: p.entryDate,
+        entryDate: p.entryDate,
+        exitDate: open ? "" : p.exitDate,
+        symbol: p.symbol,
+        side:
+          p.direction === "Long" ? "Buy" : "Sell",
+        direction: p.direction,
+        quantity: p.entryQuantity,
+        entry,
+        exit,
+        profit: Number(netProfit.toFixed(2)),
+        grossProfit: Number(
+          p.grossProfit.toFixed(2)
+        ),
+        commission: Number(
+          p.commission.toFixed(2)
+        ),
+        fees: Number(p.fees.toFixed(2)),
+        risk: 0,
+        strategy: "IMPORT",
+        broker: p.broker,
+        account: p.account,
+        route: p.route,
+        source: "BUILT_FROM_EXECUTIONS",
+        open,
       });
 
-      if (brokerType === "DAS") {
-        const side = normalizeSide(getValue(obj, ["Side", "SIDE"]));
+      if (open) {
+        warnings.push(
+          `${p.symbol}: ${p.direction} position remains open with ${p.quantity} share(s).`
+        );
+      }
 
-        if (side === "UNKNOWN") continue;
+      position = null;
+    }
 
-        executions.push({
-          id: crypto.randomUUID(),
-          date: buildLocalDateTime(
-            tradingDate,
-            getValue(obj, ["Time", "TIME"])
-          ),
-          symbol:
-            getValue(obj, ["Symbol", "SYMBOL"]).toUpperCase() || "UNKNOWN",
-          side,
-          quantity: n(getValue(obj, ["Qty", "Quantity", "Shares"])),
-          price: n(getValue(obj, ["Price", "Avg Price"])),
-          broker: "DAS",
-          account: getValue(obj, ["Account", "Acct"]) || "DEFAULT",
-          route: getValue(obj, ["Route"]) || "",
-          commission: 0,
-          fees: 0,
-        });
-      } else {
-        const side = normalizeSide(
-          getValue(obj, ["Side", "Action", "Buy/Sell"])
+    for (const execution of group) {
+      let remaining = execution.quantity;
+
+      const signed =
+        execution.side === "Buy" ? 1 : -1;
+
+      while (remaining > 0) {
+        if (!position) {
+          const direction: Direction =
+            signed > 0 ? "Long" : "Short";
+
+          const fraction =
+            remaining / execution.quantity;
+
+          position = createPosition(
+            execution,
+            direction,
+            remaining,
+            execution.commission * fraction,
+            execution.fees * fraction
+          );
+
+          remaining = 0;
+          continue;
+        }
+
+        const positionSign =
+          position.direction === "Long" ? 1 : -1;
+
+        if (positionSign === signed) {
+          const fraction =
+            remaining / execution.quantity;
+
+          position.entryValue +=
+            remaining * execution.price;
+
+          position.entryQuantity += remaining;
+          position.quantity += remaining;
+
+          position.averageEntry =
+            position.entryValue /
+            position.entryQuantity;
+
+          position.commission +=
+            execution.commission * fraction;
+
+          position.fees +=
+            execution.fees * fraction;
+
+          position.executionIds.push(execution.id);
+
+          remaining = 0;
+          continue;
+        }
+
+        const closingQuantity = Math.min(
+          position.quantity,
+          remaining
         );
 
-        if (side === "UNKNOWN") continue;
+        const fraction =
+          closingQuantity / execution.quantity;
 
-        const rawDate = getValue(obj, [
-          "Date/Time",
-          "Date Time",
-          "Trade Date",
-          "Execution Time",
-          "Date",
-          "Time",
-        ]);
+        const pnlPerShare =
+          position.direction === "Long"
+            ? execution.price - position.averageEntry
+            : position.averageEntry - execution.price;
 
-        executions.push({
-          id: crypto.randomUUID(),
-          date:
-            parseDate(rawDate) ||
-            buildLocalDateTime(tradingDate, "00:00:00"),
-          symbol:
-            getValue(obj, ["Symbol", "Ticker", "Underlying", "Instrument"])
-              .toUpperCase() || "UNKNOWN",
-          side,
-          quantity: n(getValue(obj, ["Qty", "Quantity", "Shares"])),
-          price: n(getValue(obj, ["Price", "Avg Price", "Entry"])),
-          broker: brokerType,
-          account:
-            getValue(obj, ["Account", "Acct", "Account Number"]) || "DEFAULT",
-          route: getValue(obj, ["Route"]) || "",
-          commission: n(getValue(obj, ["Commission", "Commissions"])),
-          fees: n(getValue(obj, ["Fees", "Fee", "ECN", "ECN Fees"])),
-        });
+        position.grossProfit +=
+          pnlPerShare * closingQuantity;
+
+        position.exitValue +=
+          execution.price * closingQuantity;
+
+        position.closedQuantity += closingQuantity;
+
+        position.quantity -= closingQuantity;
+
+        position.commission +=
+          execution.commission * fraction;
+
+        position.fees +=
+          execution.fees * fraction;
+
+        position.exitDate = execution.date;
+        position.executionIds.push(execution.id);
+
+        remaining -= closingQuantity;
+
+        if (position.quantity === 0) {
+          finishPosition(false);
+        }
       }
     }
 
-    return executions.filter(
-      (e) => e.symbol !== "UNKNOWN" && e.quantity > 0 && e.price > 0
+    if (position) {
+      finishPosition(true);
+    }
+  }
+
+  return {
+    trades,
+    warnings,
+  };
+}
+
+export default function CSVImport() {
+  const { trades, setTrades } = useTrades();
+
+  const [brokerType, setBrokerType] =
+    useState<BrokerType>("DAS");
+
+  const [tradingDate, setTradingDate] =
+    useState("");
+
+  const [fileName, setFileName] = useState("");
+
+  const [previewTrades, setPreviewTrades] =
+    useState<BuiltTrade[]>([]);
+
+  const [executionCount, setExecutionCount] =
+    useState(0);
+
+  const [skippedRows, setSkippedRows] =
+    useState(0);
+
+  const [warnings, setWarnings] =
+    useState<string[]>([]);
+
+  const [message, setMessage] = useState("");
+
+  const [previewReady, setPreviewReady] =
+    useState(false);
+
+  const duplicateAnalysis = useMemo(() => {
+    const existingSourceKeys = new Set(
+      trades
+        .map((trade) => trade.sourceKey)
+        .filter(Boolean)
     );
-  }
 
-  function buildTradesFromExecutions(executions: Execution[]) {
-    const sorted = [...executions].sort(
-      (a, b) => new Date(a.date).getTime() - new Date(b.date).getTime()
+    const existingTradeKeys = new Set(
+      trades.map(tradeIdentity)
     );
 
-    const groups: Record<string, Execution[]> = {};
+    const seenSourceKeys = new Set<string>();
 
-    sorted.forEach((e) => {
-      const day = e.date.slice(0, 10);
-      const key = `${e.account}|${e.symbol}|${day}`;
+    const seenTradeKeys = new Set<string>();
 
-      if (!groups[key]) groups[key] = [];
-      groups[key].push(e);
-    });
+    const newTrades: BuiltTrade[] = [];
 
-    const builtTrades: BuiltTrade[] = [];
-    const warnings: string[] = [];
+    let duplicateCount = 0;
 
-    Object.values(groups).forEach((rows) => {
-      let position = 0;
-      let avgEntry = 0;
-      let openQty = 0;
-      let totalEntryValue = 0;
-      let totalExitValue = 0;
-      let realizedPnL = 0;
-      let commissions = 0;
-      let fees = 0;
+    for (const trade of previewTrades) {
+      const sourceKey = trade.sourceKey;
 
-      let entryDate = "";
-      let exitDate = "";
-      let symbol = "";
-      let account = "";
-      let broker: BrokerType = brokerType;
-      let route = "";
-      let direction: "Long" | "Short" | null = null;
+      const fingerprint = tradeIdentity(trade);
 
-      function resetTrade() {
-        position = 0;
-        avgEntry = 0;
-        openQty = 0;
-        totalEntryValue = 0;
-        totalExitValue = 0;
-        realizedPnL = 0;
-        commissions = 0;
-        fees = 0;
-        entryDate = "";
-        exitDate = "";
-        symbol = "";
-        account = "";
-        broker = brokerType;
-        route = "";
-        direction = null;
+      if (
+        existingSourceKeys.has(sourceKey) ||
+        existingTradeKeys.has(fingerprint) ||
+        seenSourceKeys.has(sourceKey) ||
+        seenTradeKeys.has(fingerprint)
+      ) {
+        duplicateCount++;
+        continue;
       }
 
-      function saveTrade(open = false) {
-        if (!direction || openQty <= 0 || !symbol) return;
+      seenSourceKeys.add(sourceKey);
+      seenTradeKeys.add(fingerprint);
 
-        const entry = totalEntryValue / openQty;
-        const exit = open ? 0 : totalExitValue / openQty;
+      newTrades.push(trade);
+    }
 
-        builtTrades.push({
-          id: crypto.randomUUID(),
-          date: entryDate,
-          entryDate,
-          exitDate: open ? "" : exitDate,
-          symbol,
-          side: direction === "Long" ? "Buy" : "Sell",
-          direction,
-          quantity: openQty,
-          entry,
-          exit,
-          profit: Number((realizedPnL - commissions - fees).toFixed(2)),
-          grossProfit: Number(realizedPnL.toFixed(2)),
-          commission: Number(commissions.toFixed(2)),
-          fees: Number(fees.toFixed(2)),
-          ecnFees: 0,
-          risk: 0,
-          strategy: "IMPORT",
-          broker,
-          account,
-          route,
-          source: open
-            ? "OPEN_POSITION_FROM_EXECUTIONS"
-            : "BUILT_FROM_EXECUTIONS",
-          open,
-        });
-      }
+    return {
+      newTrades,
+      duplicateCount,
+    };
+  }, [previewTrades, trades]);
 
-      resetTrade();
+  const totalPnL = useMemo(
+    () =>
+      previewTrades.reduce(
+        (sum, trade) => sum + trade.profit,
+        0
+      ),
+    [previewTrades]
+  );
 
-      for (const e of rows) {
-        commissions += e.commission || 0;
-        fees += e.fees || 0;
-
-        symbol = e.symbol;
-        account = e.account;
-        broker = e.broker;
-        route = e.route || route;
-
-        const signedQty = e.side === "Buy" ? e.quantity : -e.quantity;
-
-        if (position === 0) {
-          position = signedQty;
-          direction = position > 0 ? "Long" : "Short";
-          avgEntry = e.price;
-          openQty = Math.abs(signedQty);
-          totalEntryValue = Math.abs(signedQty) * e.price;
-          entryDate = e.date;
-          continue;
-        }
-
-        const sameDirection =
-          (position > 0 && signedQty > 0) ||
-          (position < 0 && signedQty < 0);
-
-        if (sameDirection) {
-          const oldAbs = Math.abs(position);
-          const addAbs = Math.abs(signedQty);
-          const newAbs = oldAbs + addAbs;
-
-          avgEntry = (avgEntry * oldAbs + e.price * addAbs) / newAbs;
-
-          position += signedQty;
-          openQty += addAbs;
-          totalEntryValue += addAbs * e.price;
-          continue;
-        }
-
-        let remainingQty = Math.abs(signedQty);
-        const incomingDirection = signedQty > 0 ? 1 : -1;
-
-        while (remainingQty > 0) {
-          const positionAbs = Math.abs(position);
-          const closeQty = Math.min(positionAbs, remainingQty);
-
-          if (position > 0) {
-            realizedPnL += (e.price - avgEntry) * closeQty;
-          } else {
-            realizedPnL += (avgEntry - e.price) * closeQty;
-          }
-
-          totalExitValue += closeQty * e.price;
-          exitDate = e.date;
-
-          position += position > 0 ? -closeQty : closeQty;
-          remainingQty -= closeQty;
-
-          if (position === 0) {
-            saveTrade(false);
-            resetTrade();
-
-            if (remainingQty > 0) {
-              position = remainingQty * incomingDirection;
-              direction = position > 0 ? "Long" : "Short";
-              avgEntry = e.price;
-              openQty = remainingQty;
-              totalEntryValue = remainingQty * e.price;
-              entryDate = e.date;
-              symbol = e.symbol;
-              account = e.account;
-              broker = e.broker;
-              route = e.route || "";
-              remainingQty = 0;
-            }
-          }
-        }
-      }
-
-      if (position !== 0 && direction) {
-        saveTrade(true);
-
-        warnings.push(
-          `${symbol} has an open ${direction} position of ${Math.abs(
-            position
-          )} share(s).`
-        );
-      }
-    });
-
-    setImportWarnings(warnings);
-
-    return builtTrades;
-  }
-
-  function tradeKey(t: any) {
-    return [
-      t.broker || "",
-      t.account || "",
-      t.date || "",
-      t.symbol || "",
-      t.side || "",
-      n(t.quantity),
-      n(t.entry).toFixed(4),
-      n(t.exit).toFixed(4),
-      n(t.profit).toFixed(2),
-    ].join("|");
-  }
-
-  function parseTrades(text: string) {
-    const executions = parseExecutions(text);
-
-    return buildTradesFromExecutions(executions);
+  function resetPreview() {
+    setPreviewTrades([]);
+    setExecutionCount(0);
+    setSkippedRows(0);
+    setWarnings([]);
+    setFileName("");
+    setMessage("");
+    setPreviewReady(false);
   }
 
   async function handleFile(file: File) {
+    resetPreview();
+
     setFileName(file.name);
-    setLastImportMessage("");
 
-    const text = await file.text();
-    const parsed = parseTrades(text);
+    if (!validDate(tradingDate)) {
+      setMessage(
+        "Please select a valid trading date before uploading the CSV."
+      );
+      return;
+    }
 
-    setPreviewTrades(parsed);
+    try {
+      const text = await file.text();
+
+      const parsed = parseExecutions(
+        text,
+        brokerType,
+        tradingDate
+      );
+
+      const built = buildTrades(parsed.executions);
+
+      setExecutionCount(parsed.executions.length);
+      setSkippedRows(parsed.skippedRows);
+
+      setWarnings([
+        ...parsed.warnings,
+        ...built.warnings,
+      ]);
+
+      setPreviewTrades(built.trades);
+
+      setPreviewReady(true);
+
+      if (!built.trades.length) {
+        setMessage(
+          "No valid trades could be built from this file."
+        );
+      } else {
+        setMessage(
+          "Preview generated. No trades have been saved."
+        );
+      }
+    } catch (error) {
+      console.error("CSV parsing failed:", error);
+
+      setMessage(
+        "Unable to read this CSV file. No trades were saved."
+      );
+    }
   }
 
-  function saveTrades(replace: boolean) {
-    const existing = replace ? [] : Array.isArray(trades) ? trades : [];
+  function appendTrades() {
+    if (!previewReady) return;
 
-    const existingKeys = new Set(existing.map(tradeKey));
+    if (duplicateAnalysis.newTrades.length === 0) {
+      setMessage(
+        "No new trades to import. Existing records were preserved."
+      );
+      return;
+    }
 
-    const cleanTrades = previewTrades.filter(
-      (t) => !existingKeys.has(tradeKey(t))
-    );
+    if (
+      !confirm(
+        `Append ${duplicateAnalysis.newTrades.length} trade(s) to EdgeLog?\n\n` +
+          "Existing trades will remain in the list.\n\n" +
+          "Only continue after reviewing the preview."
+      )
+    ) {
+      return;
+    }
 
-    const updated = [...existing, ...cleanTrades];
+    const updated: Trade[] = [
+      ...trades,
+      ...duplicateAnalysis.newTrades,
+    ];
 
     setTrades(updated);
 
-    setLastImportMessage(`Imported ${cleanTrades.length} trade(s).`);
+    setMessage(
+      `${duplicateAnalysis.newTrades.length} trade(s) submitted for synchronization. ` +
+        "Verify the results in Supabase before considering the import complete."
+    );
 
     setPreviewTrades([]);
+    setPreviewReady(false);
     setFileName("");
   }
 
-  const totalPnL = previewTrades.reduce(
-    (sum, t) => sum + Number(t.profit || 0),
-    0
-  );
-
   return (
-    <div className="bg-slate-900 border border-slate-800 text-white p-6 rounded-xl">
-      <h2 className="text-xl font-bold mb-4">Import Trades</h2>
+    <section className="rounded-2xl border border-slate-800 bg-slate-950 p-6 text-white">
+      <div className="mb-5">
+        <h2 className="text-xl font-bold">
+          Import Trades
+        </h2>
 
-      <div className="space-y-4">
+        <p className="mt-1 text-sm text-slate-400">
+          Import broker executions and review the
+          calculated trades before saving.
+        </p>
+
+        <p className="mt-2 text-xs text-emerald-400">
+          Protected mode: Replace All Trades is disabled.
+        </p>
+      </div>
+
+      <div className="space-y-5">
         <div>
-          <label className="text-sm text-gray-400">Broker Source</label>
+          <label
+            htmlFor="broker-source"
+            className="block text-sm text-slate-400"
+          >
+            Broker Source
+          </label>
 
           <select
+            id="broker-source"
             value={brokerType}
-            onChange={(e) => setBrokerType(e.target.value as BrokerType)}
-            className="w-full bg-slate-800 border border-slate-700 rounded p-2 mt-1"
+            onChange={(event) => {
+              setBrokerType(
+                event.target.value as BrokerType
+              );
+              resetPreview();
+            }}
+            className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-900 p-3 text-white"
           >
-            <option value="DAS">DAS</option>
-            <option value="IBKR">IBKR</option>
-            <option value="Thinkorswim">Thinkorswim</option>
+            <option value="DAS">DAS Trader</option>
+            <option value="IBKR">
+              Interactive Brokers
+            </option>
+            <option value="Thinkorswim">
+              Thinkorswim
+            </option>
           </select>
         </div>
 
-        {brokerType === "DAS" && (
-          <div>
-            <label className="text-sm text-gray-400">Trading Date</label>
+        <div>
+          <label
+            htmlFor="trading-date"
+            className="block text-sm text-slate-400"
+          >
+            Trading Date
+          </label>
 
-            <input
-              type="date"
-              value={tradingDate}
-              onChange={(e) => setTradingDate(e.target.value)}
-              className="w-full bg-slate-800 border border-slate-700 rounded p-2 mt-1"
-            />
-          </div>
-        )}
+          <input
+            id="trading-date"
+            type="date"
+            value={tradingDate}
+            onChange={(event) => {
+              setTradingDate(event.target.value);
+              resetPreview();
+            }}
+            className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-900 p-3 text-white"
+          />
 
-        <input
-          type="file"
-          accept=".csv,.txt"
-          onChange={(e) => {
-            const file = e.target.files?.[0];
+          <p className="mt-1 text-xs text-slate-500">
+            DAS Trader files contain execution times
+            but may not include the trading date.
+          </p>
+        </div>
 
-            if (file) handleFile(file);
-          }}
-          className="w-full bg-slate-800 border border-slate-700 rounded p-3"
-        />
+        <div>
+          <label
+            htmlFor="csv-file"
+            className="block text-sm text-slate-400"
+          >
+            Select Broker CSV File
+          </label>
+
+          <input
+            id="csv-file"
+            type="file"
+            accept=".csv,.txt"
+            onChange={(event) => {
+              const file = event.target.files?.[0];
+
+              if (file) {
+                void handleFile(file);
+              }
+
+              event.target.value = "";
+            }}
+            className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-900 p-3 text-white"
+          />
+        </div>
 
         {fileName && (
-          <div className="text-sm text-gray-400">{fileName}</div>
+          <p className="text-sm text-slate-400">
+            Selected file: {fileName}
+          </p>
         )}
 
-        {lastImportMessage && (
-          <div className="bg-green-600/20 border border-green-600 text-green-300 p-3 rounded">
-            {lastImportMessage}
+        {message && (
+          <div
+            role="status"
+            className="rounded-lg border border-sky-500/30 bg-sky-500/10 p-3 text-sm text-sky-300"
+          >
+            {message}
           </div>
         )}
 
-        {previewTrades.length > 0 && (
-          <div className="bg-slate-800 rounded-lg p-4 space-y-2">
-            <div className="font-bold">Import Preview</div>
+        {previewReady && (
+          <div className="space-y-4 rounded-xl border border-slate-700 bg-slate-900 p-5">
+            <h3 className="text-lg font-bold">
+              Import Preview
+            </h3>
 
-            <div>Built Trades: {previewTrades.length}</div>
+            <div className="grid grid-cols-2 gap-3 md:grid-cols-3">
+              <PreviewCard
+                label="Executions"
+                value={String(executionCount)}
+              />
 
-            <div>
-              Preview P/L:{" "}
-              <span
-                className={
-                  totalPnL >= 0 ? "text-green-400" : "text-red-400"
-                }
-              >
-                {totalPnL.toFixed(2)}
-              </span>
+              <PreviewCard
+                label="Built Trades"
+                value={String(previewTrades.length)}
+              />
+
+              <PreviewCard
+                label="New Trades"
+                value={String(
+                  duplicateAnalysis.newTrades.length
+                )}
+              />
+
+              <PreviewCard
+                label="Possible Duplicates"
+                value={String(
+                  duplicateAnalysis.duplicateCount
+                )}
+              />
+
+              <PreviewCard
+                label="Skipped Rows"
+                value={String(skippedRows)}
+              />
+
+              <PreviewCard
+                label="Preview P&L"
+                value={`$${money(totalPnL)}`}
+              />
             </div>
 
-            <div className="text-xs text-gray-400">
-              First Trade: {previewTrades[0]?.date}
-            </div>
+            {warnings.length > 0 && (
+              <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 p-4 text-sm text-amber-300">
+                <h4 className="mb-2 font-bold">
+                  Import Warnings
+                </h4>
 
-            <div className="text-xs text-gray-400">
-              {previewTrades[0]?.symbol} | {previewTrades[0]?.direction} | Qty:{" "}
-              {previewTrades[0]?.quantity} | Entry:{" "}
-              {previewTrades[0]?.entry?.toFixed?.(4)} | Exit:{" "}
-              {previewTrades[0]?.exit?.toFixed?.(4)} | P/L:{" "}
-              {previewTrades[0]?.profit?.toFixed?.(2)}
-            </div>
-
-            {importWarnings.length > 0 && (
-              <div className="bg-yellow-500 text-black p-3 rounded text-sm">
-                <div className="font-bold">Warnings</div>
-
-                {importWarnings.map((w, i) => (
-                  <div key={i}>{w}</div>
-                ))}
+                <ul className="list-disc space-y-1 pl-5">
+                  {warnings.map((warning, index) => (
+                    <li key={index}>{warning}</li>
+                  ))}
+                </ul>
               </div>
             )}
 
-            <div className="flex gap-3 mt-4">
+            <div className="overflow-x-auto">
+              <table className="w-full min-w-[750px] text-left text-sm">
+                <thead className="bg-slate-800 text-slate-400">
+                  <tr>
+                    <th className="p-3">Symbol</th>
+                    <th className="p-3">Direction</th>
+                    <th className="p-3">Quantity</th>
+                    <th className="p-3">Entry</th>
+                    <th className="p-3">Exit</th>
+                    <th className="p-3">P&L</th>
+                    <th className="p-3">Status</th>
+                  </tr>
+                </thead>
+
+                <tbody className="divide-y divide-slate-800">
+                  {previewTrades.map((trade) => {
+                    const isNew =
+                      duplicateAnalysis.newTrades.some(
+                        (item) =>
+                          item.sourceKey === trade.sourceKey
+                      );
+
+                    return (
+                      <tr key={trade.sourceKey}>
+                        <td className="p-3 font-semibold">
+                          {trade.symbol}
+                        </td>
+
+                        <td className="p-3">
+                          {trade.direction}
+                        </td>
+
+                        <td className="p-3">
+                          {trade.quantity}
+                        </td>
+
+                        <td className="p-3">
+                          {trade.entry.toFixed(4)}
+                        </td>
+
+                        <td className="p-3">
+                          {trade.open
+                            ? "OPEN"
+                            : trade.exit.toFixed(4)}
+                        </td>
+
+                        <td
+                          className={
+                            trade.profit >= 0
+                              ? "p-3 text-emerald-400"
+                              : "p-3 text-red-400"
+                          }
+                        >
+                          {money(trade.profit)}
+                        </td>
+
+                        <td className="p-3">
+                          {isNew
+                            ? "New"
+                            : "Possible duplicate"}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+
+            <div className="rounded-lg border border-slate-700 bg-slate-950 p-3 text-xs text-slate-400">
+              Preview only. No trades have been saved.
+              Review the execution count, positions,
+              and P&L before importing.
+            </div>
+
+            <div className="flex flex-wrap gap-3">
               <button
-                onClick={() => saveTrades(false)}
-                className="bg-green-600 hover:bg-green-700 px-4 py-2 rounded font-bold"
+                type="button"
+                onClick={appendTrades}
+                disabled={
+                  duplicateAnalysis.newTrades.length === 0
+                }
+                className="rounded-lg bg-emerald-600 px-5 py-3 font-semibold text-white hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-40"
               >
-                Append Trades
+                Append New Trades
               </button>
 
               <button
-                onClick={() => saveTrades(true)}
-                className="bg-yellow-600 hover:bg-yellow-700 px-4 py-2 rounded font-bold"
+                type="button"
+                onClick={resetPreview}
+                className="rounded-lg border border-slate-600 bg-slate-800 px-5 py-3 font-semibold text-white hover:bg-slate-700"
               >
-                Replace All Trades
+                Cancel Preview
               </button>
             </div>
           </div>
         )}
+      </div>
+    </section>
+  );
+}
+
+function PreviewCard({
+  label,
+  value,
+}: {
+  label: string;
+  value: string;
+}) {
+  return (
+    <div className="rounded-lg border border-slate-700 bg-slate-950 p-3">
+      <div className="text-xs text-slate-400">
+        {label}
+      </div>
+
+      <div className="mt-1 text-lg font-bold">
+        {value}
       </div>
     </div>
   );
