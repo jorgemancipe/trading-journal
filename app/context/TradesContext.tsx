@@ -2,6 +2,7 @@
 
 import {
   createContext,
+  useCallback,
   useContext,
   useEffect,
   useRef,
@@ -65,19 +66,45 @@ type CloudTradeRow = {
   is_open: boolean | null;
 };
 
+export type AddTradesResult = {
+  success: boolean;
+  added: number;
+  skipped: number;
+  error?: string;
+};
+
 type TradesContextType = {
   trades: Trade[];
+  storageLoaded: boolean;
+  syncing: boolean;
+  syncError: string | null;
+
   addTrade: (trade: Trade) => void;
-  clearTrades: () => void;
+
+  addTrades: (
+    newTrades: Trade[]
+  ) => Promise<AddTradesResult>;
+
   setTrades: (trades: Trade[]) => void;
+
+  clearTrades: () => void;
 };
 
 const TradesContext = createContext<
   TradesContextType | undefined
 >(undefined);
 
-function n(value: unknown) {
+function n(value: unknown): number {
+  if (
+    value === null ||
+    value === undefined ||
+    value === ""
+  ) {
+    return 0;
+  }
+
   const result = Number(value);
+
   return Number.isFinite(result) ? result : 0;
 }
 
@@ -93,7 +120,9 @@ function optionalNumber(value: unknown) {
   return n(value);
 }
 
-function cloudRowToTrade(row: CloudTradeRow): Trade {
+function cloudRowToTrade(
+  row: CloudTradeRow
+): Trade {
   return {
     id: row.id,
     date: row.trade_date,
@@ -122,27 +151,27 @@ function cloudRowToTrade(row: CloudTradeRow): Trade {
   };
 }
 
-function makeSourceKey(trade: Trade, index: number) {
+function createSourceKey(trade: Trade) {
   if (trade.sourceKey) {
     return trade.sourceKey;
   }
 
-  const uniquePart =
+  const random =
     typeof crypto !== "undefined" &&
     "randomUUID" in crypto
       ? crypto.randomUUID()
-      : `${Date.now()}-${index}-${Math.random()
+      : `${Date.now()}-${Math.random()
           .toString(36)
           .slice(2)}`;
 
-  return `edgelog-${String(trade.id)}-${uniquePart}`;
+  return `edgelog-${String(trade.id)}-${random}`;
 }
 
-function prepareTrades(trades: Trade[]) {
-  return trades.map((trade, index) => ({
+function prepareTrade(trade: Trade): Trade {
+  return {
     ...trade,
-    sourceKey: makeSourceKey(trade, index),
-  }));
+    sourceKey: createSourceKey(trade),
+  };
 }
 
 function tradeToCloudRow(
@@ -179,6 +208,10 @@ function tradeToCloudRow(
   };
 }
 
+function localKey(userId: string) {
+  return `trades:${userId}`;
+}
+
 export function TradesProvider({
   children,
 }: {
@@ -190,18 +223,43 @@ export function TradesProvider({
   const [storageLoaded, setStorageLoaded] =
     useState(false);
 
-  const syncSequence = useRef(0);
+  const [syncing, setSyncing] =
+    useState(false);
 
-  const activeLocalKey =
+  const [syncError, setSyncError] =
+    useState<string | null>(null);
+
+  const activeUserId =
     useRef<string | null>(null);
+
+  const tradesRef =
+    useRef<Trade[]>([]);
+
+  const busyRef =
+    useRef(false);
+
+  const authGeneration =
+    useRef(0);
+
+  const setVisibleTrades = useCallback(
+    (nextTrades: Trade[]) => {
+      tradesRef.current = nextTrades;
+      setTradesState(nextTrades);
+    },
+    []
+  );
 
   useEffect(() => {
     let cancelled = false;
 
     const supabase = createClient();
 
-    async function loadTradesForCurrentUser() {
+    async function loadTrades() {
+      const generation =
+        ++authGeneration.current;
+
       setStorageLoaded(false);
+      setSyncError(null);
 
       try {
         const {
@@ -213,45 +271,20 @@ export function TradesProvider({
           throw userError;
         }
 
-        if (!user) {
-          activeLocalKey.current = null;
-
-          if (!cancelled) {
-            setTradesState([]);
-            setStorageLoaded(true);
-          }
-
+        if (
+          cancelled ||
+          generation !== authGeneration.current
+        ) {
           return;
         }
 
-        const userLocalKey =
-          `trades:${user.id}`;
-
-        const userBackupKey =
-          `trades_precloud_backup:${user.id}`;
-
-        activeLocalKey.current = userLocalKey;
-
-        let userLocalFallback: Trade[] = [];
-
-        try {
-          const savedForUser =
-            localStorage.getItem(userLocalKey);
-
-          if (savedForUser) {
-            const parsed =
-              JSON.parse(savedForUser);
-
-            if (Array.isArray(parsed)) {
-              userLocalFallback = parsed;
-            }
-          }
-        } catch (localError) {
-          console.error(
-            "Failed to load local fallback:",
-            localError
-          );
+        if (!user) {
+          activeUserId.current = null;
+          setVisibleTrades([]);
+          return;
         }
+
+        activeUserId.current = user.id;
 
         const { data, error } = await supabase
           .from("trades")
@@ -265,290 +298,427 @@ export function TradesProvider({
           throw error;
         }
 
-        if (!cancelled) {
-          const cloudTrades = (
-            (data || []) as CloudTradeRow[]
-          ).map(cloudRowToTrade);
+        if (
+          cancelled ||
+          generation !== authGeneration.current ||
+          activeUserId.current !== user.id
+        ) {
+          return;
+        }
+
+        const cloudTrades = (
+          (data || []) as CloudTradeRow[]
+        ).map(cloudRowToTrade);
+
+        const key = localKey(user.id);
+        const backupKey =
+          `trades_precloud_backup:${user.id}`;
+
+        try {
+          const oldLocal =
+            localStorage.getItem(key);
 
           if (
-            !localStorage.getItem(userBackupKey) &&
-            userLocalFallback.length > 0
+            oldLocal &&
+            !localStorage.getItem(backupKey)
           ) {
             localStorage.setItem(
-              userBackupKey,
-              JSON.stringify(userLocalFallback)
+              backupKey,
+              oldLocal
             );
           }
 
-          // Cloud data remains authoritative.
-          // An empty result does not trigger
-          // automatic cloud deletion.
-
-          setTradesState(cloudTrades);
-
           localStorage.setItem(
-            userLocalKey,
+            key,
             JSON.stringify(cloudTrades)
           );
-
-          console.info(
-            `Loaded ${cloudTrades.length} trades from Supabase.`
+        } catch (storageError) {
+          console.warn(
+            "Local backup unavailable:",
+            storageError
           );
         }
+
+        setVisibleTrades(cloudTrades);
+
+        console.info(
+          `Loaded ${cloudTrades.length} cloud trades.`
+        );
       } catch (error) {
         console.error(
-          "Cloud loading failed. Using local fallback:",
+          "Trade loading failed:",
           error
         );
 
-        if (!cancelled) {
-          const fallbackKey =
-            activeLocalKey.current;
+        if (
+          !cancelled &&
+          generation === authGeneration.current
+        ) {
+          const userId =
+            activeUserId.current;
 
-          let fallbackTrades: Trade[] = [];
+          let fallback: Trade[] = [];
 
-          if (fallbackKey) {
+          if (userId) {
             try {
               const saved =
                 localStorage.getItem(
-                  fallbackKey
+                  localKey(userId)
                 );
 
               const parsed = saved
                 ? JSON.parse(saved)
                 : [];
 
-              fallbackTrades =
-                Array.isArray(parsed)
-                  ? parsed
-                  : [];
-            } catch (localError) {
+              if (Array.isArray(parsed)) {
+                fallback = parsed;
+              }
+            } catch (storageError) {
               console.error(
-                "Failed to read local fallback:",
-                localError
+                "Fallback loading failed:",
+                storageError
               );
             }
           }
 
-          setTradesState(fallbackTrades);
+          setVisibleTrades(fallback);
+
+          setSyncError(
+            "Cloud loading failed. Local data may be displayed."
+          );
         }
       } finally {
-        if (!cancelled) {
+        if (
+          !cancelled &&
+          generation === authGeneration.current
+        ) {
           setStorageLoaded(true);
         }
       }
     }
 
-    void loadTradesForCurrentUser();
+    void loadTrades();
 
     const {
       data: { subscription },
     } = supabase.auth.onAuthStateChange(
       (_event, session) => {
-        // Invalidate pending cloud writes
-        // when authentication changes.
-        syncSequence.current += 1;
-
         if (!session?.user) {
-          activeLocalKey.current = null;
-          setTradesState([]);
+          authGeneration.current += 1;
+          activeUserId.current = null;
+
+          setVisibleTrades([]);
           setStorageLoaded(true);
+          setSyncError(null);
+
           return;
         }
 
-        void loadTradesForCurrentUser();
+        void loadTrades();
       }
     );
 
     return () => {
       cancelled = true;
+      authGeneration.current += 1;
       subscription.unsubscribe();
     };
-  }, []);
+  }, [setVisibleTrades]);
 
-  useEffect(() => {
-    if (
-      !storageLoaded ||
-      !activeLocalKey.current
-    ) {
-      return;
-    }
+  const addTrades = useCallback(
+    async (
+      newTrades: Trade[]
+    ): Promise<AddTradesResult> => {
+      if (
+        !storageLoaded ||
+        !activeUserId.current
+      ) {
+        return {
+          success: false,
+          added: 0,
+          skipped: 0,
+          error:
+            "Trades are not ready. Please sign in and wait for loading.",
+        };
+      }
 
-    try {
-      localStorage.setItem(
-        activeLocalKey.current,
-        JSON.stringify(trades)
-      );
-    } catch (error) {
-      console.error(
-        "Failed to save local backup:",
-        error
-      );
-    }
-  }, [trades, storageLoaded]);
+      if (busyRef.current) {
+        return {
+          success: false,
+          added: 0,
+          skipped: 0,
+          error:
+            "Another save is in progress. Please wait.",
+        };
+      }
 
-  async function syncCloudSnapshot(
-    nextTrades: Trade[]
-  ) {
-    const sequence =
-      ++syncSequence.current;
+      if (!Array.isArray(newTrades)) {
+        return {
+          success: false,
+          added: 0,
+          skipped: 0,
+          error: "Invalid trade list.",
+        };
+      }
 
-    const expectedLocalKey =
-      activeLocalKey.current;
+      if (newTrades.length === 0) {
+        return {
+          success: true,
+          added: 0,
+          skipped: 0,
+        };
+      }
 
-    if (!storageLoaded || !expectedLocalKey) {
-      console.warn(
-        "Cloud sync skipped: trades are not ready."
-      );
-      return;
-    }
+      busyRef.current = true;
+      setSyncing(true);
+      setSyncError(null);
 
-    try {
-      const supabase = createClient();
+      const expectedUserId =
+        activeUserId.current;
 
-      const {
-        data: { user },
-        error: userError,
-      } = await supabase.auth.getUser();
+      const expectedGeneration =
+        authGeneration.current;
 
-      if (userError || !user) {
-        throw (
+      try {
+        const supabase = createClient();
+
+        const {
+          data: { user },
+          error: userError,
+        } = await supabase.auth.getUser();
+
+        if (
           userError ||
-          new Error(
-            "No authenticated user was found."
-          )
+          !user ||
+          user.id !== expectedUserId ||
+          expectedGeneration !==
+            authGeneration.current
+        ) {
+          throw new Error(
+            "Authentication changed. Import cancelled."
+          );
+        }
+
+        const prepared =
+          newTrades.map(prepareTrade);
+
+        const seen = new Set<string>();
+
+        const unique = prepared.filter(
+          (trade) => {
+            const key = trade.sourceKey;
+
+            if (!key || seen.has(key)) {
+              return false;
+            }
+
+            seen.add(key);
+            return true;
+          }
         );
-      }
 
-      if (
-        expectedLocalKey !==
-        `trades:${user.id}`
-      ) {
-        return;
-      }
+        const { data: existing, error: readError } =
+          await supabase
+            .from("trades")
+            .select("source_key")
+            .eq("user_id", user.id);
 
-      if (
-        sequence !== syncSequence.current
-      ) {
-        return;
-      }
+        if (readError) {
+          throw readError;
+        }
 
-      const rows = nextTrades.map(
-        (trade) =>
-          tradeToCloudRow(
-            trade,
-            user.id
-          )
-      );
+        const existingKeys = new Set(
+          (existing || [])
+            .map((row) => row.source_key)
+            .filter(Boolean)
+        );
 
-      if (rows.length === 0) {
+        const toInsert = unique.filter(
+          (trade) =>
+            !existingKeys.has(trade.sourceKey)
+        );
+
+        const skipped =
+          newTrades.length - toInsert.length;
+
+        if (toInsert.length === 0) {
+          return {
+            success: true,
+            added: 0,
+            skipped,
+          };
+        }
+
+        if (
+          expectedGeneration !==
+            authGeneration.current ||
+          activeUserId.current !== user.id
+        ) {
+          throw new Error(
+            "User changed before saving."
+          );
+        }
+
+        const rows = toInsert.map(
+          (trade) =>
+            tradeToCloudRow(
+              trade,
+              user.id
+            )
+        );
+
+        // INSERT ONLY.
+        // Never update or delete existing rows.
+        const { data: inserted, error: insertError } =
+          await supabase
+            .from("trades")
+            .insert(rows)
+            .select("*");
+
+        if (insertError) {
+          throw insertError;
+        }
+
+        const savedRows =
+          (inserted || []) as CloudTradeRow[];
+
+        if (
+          savedRows.length !==
+          toInsert.length
+        ) {
+          throw new Error(
+            "The database did not confirm every inserted trade. Check Supabase before retrying."
+          );
+        }
+
+        if (
+          expectedGeneration !==
+            authGeneration.current ||
+          activeUserId.current !== user.id
+        ) {
+          throw new Error(
+            "The account changed during saving. Check Supabase before retrying."
+          );
+        }
+
+        const savedTrades =
+          savedRows.map(cloudRowToTrade);
+
+        const current =
+          tradesRef.current;
+
+        const currentKeys = new Set(
+          current
+            .map((trade) => trade.sourceKey)
+            .filter(Boolean)
+        );
+
+        const additions =
+          savedTrades.filter(
+            (trade) =>
+              !currentKeys.has(trade.sourceKey)
+          );
+
+        const updated = [
+          ...current,
+          ...additions,
+        ];
+
+        setVisibleTrades(updated);
+
+        try {
+          localStorage.setItem(
+            localKey(user.id),
+            JSON.stringify(updated)
+          );
+        } catch (storageError) {
+          console.warn(
+            "Local backup failed:",
+            storageError
+          );
+        }
+
         console.info(
-          "No trades to upload. Existing cloud records preserved."
+          `Confirmed ${savedRows.length} new trades in Supabase.`
         );
-        return;
+
+        return {
+          success: true,
+          added: savedRows.length,
+          skipped,
+        };
+      } catch (error) {
+        const message =
+          error instanceof Error
+            ? error.message
+            : "Unknown synchronization error.";
+
+        console.error(
+          "Trade saving failed:",
+          error
+        );
+
+        setSyncError(message);
+
+        return {
+          success: false,
+          added: 0,
+          skipped: 0,
+          error: message,
+        };
+      } finally {
+        busyRef.current = false;
+        setSyncing(false);
       }
-
-      // Insert new records or update
-      // records with matching source keys.
-      //
-      // IMPORTANT:
-      // This operation never deletes
-      // missing cloud records.
-
-      const { error: upsertError } =
-        await supabase
-          .from("trades")
-          .upsert(rows, {
-            onConflict:
-              "user_id,source_key",
-          });
-
-      if (upsertError) {
-        throw upsertError;
-      }
-
-      console.info(
-        `Cloud upsert completed for ${rows.length} trades.`
-      );
-    } catch (error) {
-      console.error(
-        "Cloud sync failed. Existing cloud records were not intentionally deleted:",
-        error
-      );
-    }
-  }
+    },
+    [
+      storageLoaded,
+      setVisibleTrades,
+    ]
+  );
 
   function addTrade(trade: Trade) {
-    if (
-      !storageLoaded ||
-      !activeLocalKey.current
-    ) {
-      console.warn(
-        "Cannot add trades before loading finishes."
-      );
-      return;
-    }
-
-    const preparedTrade =
-      prepareTrades([trade])[0];
-
-    const nextTrades = [
-      ...trades,
-      preparedTrade,
-    ];
-
-    setTradesState(nextTrades);
-
-    void syncCloudSnapshot(nextTrades);
-  }
-
-  function clearTrades() {
-    // Disabled intentionally.
-    //
-    // Clearing all records is unsafe
-    // until a separate deletion workflow
-    // with explicit confirmation and
-    // verified cloud backup is implemented.
-
-    alert(
-      "Clear All Trades is temporarily disabled to protect your trading records."
+    void addTrades([trade]).then(
+      (result) => {
+        if (!result.success) {
+          console.error(
+            "Trade was not saved:",
+            result.error
+          );
+        }
+      }
     );
   }
 
   function setTrades(newTrades: Trade[]) {
-    if (
-      !storageLoaded ||
-      !activeLocalKey.current
-    ) {
-      console.warn(
-        "Cannot replace trades before loading finishes."
-      );
+    // Legacy compatibility:
+    // Only insert records not already in the cloud.
+    // Never replace or delete existing records.
+
+    if (!Array.isArray(newTrades)) {
       return;
     }
 
-    const nextTrades = prepareTrades(
-      Array.isArray(newTrades)
-        ? newTrades
-        : []
+    void addTrades(newTrades);
+  }
+
+  function clearTrades() {
+    alert(
+      "Clear All Trades is disabled to protect your Supabase records."
     );
-
-    // Update the displayed list.
-    // Cloud synchronization uses upsert
-    // only and does not delete records
-    // missing from this list.
-
-    setTradesState(nextTrades);
-
-    void syncCloudSnapshot(nextTrades);
   }
 
   return (
     <TradesContext.Provider
       value={{
         trades,
+        storageLoaded,
+        syncing,
+        syncError,
         addTrade,
-        clearTrades,
+        addTrades,
         setTrades,
+        clearTrades,
       }}
     >
       {children}

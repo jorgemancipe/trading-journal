@@ -774,7 +774,7 @@ function buildTrades(
 }
 
 export default function CSVImport() {
-  const { trades, setTrades } = useTrades();
+  const { trades, addTrades, storageLoaded, syncing } = useTrades();
 
   const [brokerType, setBrokerType] =
     useState<BrokerType>("DAS");
@@ -797,7 +797,7 @@ export default function CSVImport() {
     useState<string[]>([]);
 
   const [message, setMessage] = useState("");
-
+  const [saving, setSaving] = useState(false);
   const [previewReady, setPreviewReady] =
     useState(false);
 
@@ -919,42 +919,60 @@ export default function CSVImport() {
     }
   }
 
-  function appendTrades() {
-    if (!previewReady) return;
+  async function appendTrades() {
+  if (!previewReady || saving || syncing || !storageLoaded) {
+    return;
+  }
 
-    if (duplicateAnalysis.newTrades.length === 0) {
+  const newTrades = duplicateAnalysis.newTrades;
+
+  if (newTrades.length === 0) {
+    setMessage("No new trades to import.");
+    return;
+  }
+
+  if (
+    !confirm(
+      `Import ${newTrades.length} new trade(s)?\n\n` +
+        "Existing trades will not be modified.\n\n" +
+        "Continue only after reviewing the preview."
+    )
+  ) {
+    return;
+  }
+
+  setSaving(true);
+
+  try {
+    const result = await addTrades(newTrades);
+
+    if (!result.success) {
       setMessage(
-        "No new trades to import. Existing records were preserved."
+        `Import failed: ${result.error || "Unknown error"}`
       );
       return;
     }
 
-    if (
-      !confirm(
-        `Append ${duplicateAnalysis.newTrades.length} trade(s) to EdgeLog?\n\n` +
-          "Existing trades will remain in the list.\n\n" +
-          "Only continue after reviewing the preview."
-      )
-    ) {
-      return;
-    }
-
-    const updated: Trade[] = [
-      ...trades,
-      ...duplicateAnalysis.newTrades,
-    ];
-
-    setTrades(updated);
-
     setMessage(
-      `${duplicateAnalysis.newTrades.length} trade(s) submitted for synchronization. ` +
-        "Verify the results in Supabase before considering the import complete."
+      `Supabase confirmed ${result.added} new trade(s). ` +
+        `${result.skipped} duplicate(s) skipped.`
     );
 
     setPreviewTrades([]);
     setPreviewReady(false);
     setFileName("");
+  } catch (error) {
+    console.error("Import failed:", error);
+
+    setMessage(
+      "Import failed. Check Supabase before retrying."
+    );
+  } finally {
+    setSaving(false);
   }
+}
+
+   
 
   return (
     <section className="rounded-2xl border border-slate-800 bg-slate-950 p-6 text-white">
@@ -1201,10 +1219,12 @@ export default function CSVImport() {
             <div className="flex flex-wrap gap-3">
               <button
                 type="button"
-                onClick={appendTrades}
-                disabled={
-                  duplicateAnalysis.newTrades.length === 0
-                }
+               disabled={
+  duplicateAnalysis.newTrades.length === 0 ||
+  saving ||
+  syncing ||
+  !storageLoaded
+}
                 className="rounded-lg bg-emerald-600 px-5 py-3 font-semibold text-white hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-40"
               >
                 Append New Trades
