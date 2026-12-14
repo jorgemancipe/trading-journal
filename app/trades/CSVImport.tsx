@@ -1219,6 +1219,9 @@ export default function CSVImport() {
             <div className="flex flex-wrap gap-3">
               <button
                 type="button"
+                onClick={() => {
+  void appendTrades();
+}}
                disabled={
   duplicateAnalysis.newTrades.length === 0 ||
   saving ||
@@ -1232,6 +1235,7 @@ export default function CSVImport() {
 
               <button
                 type="button"
+      
                 onClick={resetPreview}
                 className="rounded-lg border border-slate-600 bg-slate-800 px-5 py-3 font-semibold text-white hover:bg-slate-700"
               >
