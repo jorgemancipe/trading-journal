@@ -129,7 +129,105 @@ function csvCell(value: unknown): string {
 }
 
 export default function TradeHistory() {
-  const { trades } = useTrades();
+  const { trades, updateTrade, deleteTrade, canManageTrades, syncing } = useTrades();
+
+  const [editing, setEditing] = useState<Trade | null>(null);
+  const [editDate, setEditDate] = useState("");
+  const [editSymbol, setEditSymbol] = useState("");
+  const [editDirection, setEditDirection] = useState<"Long" | "Short">("Long");
+  const [editQuantity, setEditQuantity] = useState(1);
+  const [editEntry, setEditEntry] = useState(0);
+  const [editExit, setEditExit] = useState(0);
+  const [editRisk, setEditRisk] = useState(0);
+  const [editFees, setEditFees] = useState(0);
+  const [editCommission, setEditCommission] = useState(0);
+  const [editStrategy, setEditStrategy] = useState("");
+  const [editNotes, setEditNotes] = useState("");
+  const [working, setWorking] = useState(false);
+  const [actionMessage, setActionMessage] = useState("");
+  const [actionError, setActionError] = useState(false);
+
+  function startEditing(trade: Trade) {
+    if (!canManageTrades || syncing || working) return;
+    setEditing(trade);
+    setEditDate(normalizeDate(trade.date));
+    setEditSymbol(trade.symbol);
+    setEditDirection(getDirection(trade).toUpperCase() === "SHORT" ? "Short" : "Long");
+    setEditQuantity(n(trade.quantity));
+    setEditEntry(n(trade.entry));
+    setEditExit(n(trade.exit));
+    setEditRisk(n(trade.risk));
+    setEditFees(n(trade.fees));
+    setEditCommission(n(trade.commission));
+    setEditStrategy(trade.strategy || "");
+    setEditNotes(trade.notes || "");
+    setActionMessage("");
+    setActionError(false);
+  }
+
+  async function saveEdit(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!editing || !canManageTrades || syncing || working) return;
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(editDate) ||
+        !Number.isFinite(new Date(editDate + "T12:00:00").getTime()) ||
+        !editSymbol.trim() || !Number.isInteger(editQuantity) || editQuantity <= 0 ||
+        ![editEntry, editExit, editRisk, editFees, editCommission].every(Number.isFinite) ||
+        editEntry <= 0 || editExit <= 0 || editRisk < 0 || editFees < 0 || editCommission < 0) {
+      setActionError(true);
+      setActionMessage("Enter a valid date, symbol, positive quantity and prices, and nonnegative risk and expenses.");
+      return;
+    }
+    const gross = (editDirection === "Long" ? editExit - editEntry : editEntry - editExit) * editQuantity;
+    const net = gross - editFees - editCommission;
+    const updated: Trade = {
+      ...editing,
+      date: `${editDate}T00:00:00`,
+      symbol: editSymbol.trim().toUpperCase(),
+      side: editDirection === "Long" ? "Buy" : "Sell",
+      direction: editDirection,
+      quantity: editQuantity,
+      entry: editEntry,
+      exit: editExit,
+      risk: editRisk,
+      fees: editFees,
+      commission: editCommission,
+      grossProfit: Number(gross.toFixed(2)),
+      profit: Number(net.toFixed(2)),
+      strategy: editStrategy.trim(),
+      notes: editNotes,
+    };
+    setWorking(true);
+    try {
+      const result = await updateTrade(updated);
+      if (!result.success) throw new Error(result.error || "Update was not confirmed.");
+      setEditing(null);
+      setActionError(false);
+      setActionMessage(`Updated ${updated.symbol}. Supabase confirmed the change.`);
+    } catch (error) {
+      setActionError(true);
+      setActionMessage(error instanceof Error ? error.message : "Update failed. Verify Supabase before retrying.");
+    } finally {
+      setWorking(false);
+    }
+  }
+
+  async function removeTrade(trade: Trade) {
+    if (!canManageTrades || syncing || working) return;
+    if (!window.confirm(`Delete only ${trade.symbol} (${normalizeDate(trade.date)})? This cannot be undone.`)) return;
+    setWorking(true);
+    setActionMessage("");
+    try {
+      const result = await deleteTrade(String(trade.id));
+      if (!result.success) throw new Error(result.error || "Deletion was not confirmed.");
+      setActionError(false);
+      setActionMessage(`Deleted ${trade.symbol}. Supabase confirmed the deletion.`);
+    } catch (error) {
+      setActionError(true);
+      setActionMessage(error instanceof Error ? error.message : "Deletion failed. Verify Supabase before retrying.");
+    } finally {
+      setWorking(false);
+    }
+  }
 
   const [search, setSearch] = useState("");
   const [sideFilter, setSideFilter] = useState("ALL");
@@ -179,13 +277,6 @@ export default function TradeHistory() {
       `${possibleDuplicateCount} trade records have matching trade details.\n\n` +
         "These records are highlighted in the table.\n\n" +
         "No trades have been deleted. Review them carefully before deciding whether they are duplicates."
-    );
-  }
-
-  function deletionDisabled() {
-    alert(
-      "Trade deletion is temporarily disabled to protect your Supabase records.\n\n" +
-        "A safer deletion system will be implemented later."
     );
   }
 
@@ -636,7 +727,7 @@ export default function TradeHistory() {
             </p>
 
             <p className="mt-2 text-xs text-emerald-400">
-              Protected mode: trade deletion is temporarily disabled.
+              {canManageTrades ? "TEST ENVIRONMENT: individual Edit and Delete enabled." : "Protected mode: Edit and Delete disabled outside EdgeLog-Test."}
             </p>
           </div>
 
@@ -829,6 +920,37 @@ export default function TradeHistory() {
         )}
       </div>
 
+      {actionMessage && (
+        <div role="status" aria-live="polite" className={`m-4 rounded-lg border p-3 text-sm ${actionError ? "border-red-500 text-red-300" : "border-emerald-500 text-emerald-300"}`}>
+          {actionMessage}
+        </div>
+      )}
+      {editing && canManageTrades && (
+        <form onSubmit={(event) => { void saveEdit(event); }} className="m-4 space-y-4 rounded-xl border border-sky-600/40 bg-slate-900 p-4" aria-label="Edit selected trade">
+          <div className="flex items-center justify-between gap-3">
+            <h3 className="text-lg font-bold">Edit trade: {editing.symbol}</h3>
+            <button type="button" disabled={working} onClick={() => setEditing(null)} className="rounded border border-slate-600 px-3 py-2">Cancel</button>
+          </div>
+          <p className="text-xs text-amber-300">Test environment only. Editing recalculates gross and net P&amp;L; it preserves the record ID and source key. Review before saving.</p>
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+            <label className="text-sm">Date<input aria-label="Edit date" type="date" required value={editDate} onChange={e => setEditDate(e.target.value)} className="mt-1 w-full rounded border border-slate-600 bg-slate-950 p-2" /></label>
+            <label className="text-sm">Symbol<input aria-label="Edit symbol" required value={editSymbol} onChange={e => setEditSymbol(e.target.value)} className="mt-1 w-full rounded border border-slate-600 bg-slate-950 p-2" /></label>
+            <label className="text-sm">Direction<select value={editDirection} onChange={e => setEditDirection(e.target.value as "Long" | "Short")} className="mt-1 w-full rounded border border-slate-600 bg-slate-950 p-2"><option value="Long">Long</option><option value="Short">Short</option></select></label>
+            <label className="text-sm">Quantity<input aria-label="Edit quantity" type="number" min="1" step="1" required value={editQuantity} onChange={e => setEditQuantity(Number(e.target.value))} className="mt-1 w-full rounded border border-slate-600 bg-slate-950 p-2" /></label>
+            {([
+              ["Entry", editEntry, setEditEntry], ["Exit", editExit, setEditExit],
+              ["Risk", editRisk, setEditRisk], ["Fees", editFees, setEditFees],
+              ["Commission", editCommission, setEditCommission],
+            ] as [string, number, (value: number) => void][]).map(([label, value, setter]) => (
+              <label key={label} className="text-sm">{label}<input aria-label={`Edit ${label.toLowerCase()}`} type="number" min={label === "Entry" || label === "Exit" ? "0.0001" : "0"} step="any" required value={value} onChange={e => setter(Number(e.target.value))} className="mt-1 w-full rounded border border-slate-600 bg-slate-950 p-2" /></label>
+            ))}
+            <label className="text-sm">Strategy<input value={editStrategy} onChange={e => setEditStrategy(e.target.value)} className="mt-1 w-full rounded border border-slate-600 bg-slate-950 p-2" /></label>
+            <label className="text-sm sm:col-span-2">Notes<textarea value={editNotes} onChange={e => setEditNotes(e.target.value)} className="mt-1 w-full rounded border border-slate-600 bg-slate-950 p-2" /></label>
+          </div>
+          <p className="text-sm">Calculated net P&amp;L: {formatMoney((editDirection === "Long" ? editExit - editEntry : editEntry - editExit) * editQuantity - editFees - editCommission)}</p>
+          <button type="submit" disabled={working || syncing} className="rounded-lg bg-emerald-600 px-4 py-2 font-semibold disabled:opacity-40">{working ? "Saving..." : "Save Changes"}</button>
+        </form>
+      )}
       <div className="overflow-x-auto">
         <table className="min-w-[1150px] w-full text-left text-sm">
           <thead className="bg-slate-900 text-xs uppercase tracking-wider text-slate-400">
@@ -996,14 +1118,18 @@ export default function TradeHistory() {
                   </td>
 
                   <td className="px-4 py-3 text-right">
-                    <button
-                      type="button"
-                      onClick={deletionDisabled}
-                      className="cursor-not-allowed rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs font-semibold text-slate-500"
-                      title="Trade deletion is temporarily disabled"
-                    >
-                      Delete Disabled
-                    </button>
+                    <div className="flex justify-end gap-2">
+                      <button type="button" disabled={!canManageTrades || syncing || working}
+                        onClick={() => startEditing(trade)}
+                        className="rounded-lg border border-sky-500/40 px-3 py-1.5 text-xs font-semibold text-sky-300 disabled:cursor-not-allowed disabled:opacity-40">
+                        Edit
+                      </button>
+                      <button type="button" disabled={!canManageTrades || syncing || working}
+                        onClick={() => { void removeTrade(trade); }}
+                        className="rounded-lg border border-red-500/40 px-3 py-1.5 text-xs font-semibold text-red-300 disabled:cursor-not-allowed disabled:opacity-40">
+                        Delete
+                      </button>
+                    </div>
                   </td>
                 </tr>
               );

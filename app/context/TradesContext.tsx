@@ -7,9 +7,32 @@ import {
   useEffect,
   useRef,
   useState,
+  type ReactNode,
 } from "react";
 
 import { createClient } from "../../lib/supabase/client";
+
+/*
+ * EDGELOG TRADE CONTEXT
+ *
+ * Existing functionality:
+ * - Cloud loading
+ * - Manual trade insertion
+ * - DAS CSV insertion
+ * - Duplicate source-key protection
+ * - Local safety backup
+ *
+ * New functionality:
+ * - Individual trade updating
+ * - Individual trade deletion
+ * - Test-environment restriction
+ * - Confirmed database operations
+ *
+ * Bulk deletion remains disabled.
+ */
+
+const TEST_SUPABASE_HOST =
+  "jtzpalufdlhiqrwqzruj.supabase.co";
 
 export type Trade = {
   id: number | string;
@@ -73,17 +96,32 @@ export type AddTradesResult = {
   error?: string;
 };
 
+export type TradeMutationResult = {
+  success: boolean;
+  error?: string;
+};
+
 type TradesContextType = {
   trades: Trade[];
   storageLoaded: boolean;
   syncing: boolean;
   syncError: string | null;
 
+  canManageTrades: boolean;
+
   addTrade: (trade: Trade) => void;
 
   addTrades: (
     newTrades: Trade[]
   ) => Promise<AddTradesResult>;
+
+  updateTrade: (
+    trade: Trade
+  ) => Promise<TradeMutationResult>;
+
+  deleteTrade: (
+    tradeId: string
+  ) => Promise<TradeMutationResult>;
 
   setTrades: (trades: Trade[]) => void;
 
@@ -105,7 +143,9 @@ function n(value: unknown): number {
 
   const result = Number(value);
 
-  return Number.isFinite(result) ? result : 0;
+  return Number.isFinite(result)
+    ? result
+    : 0;
 }
 
 function optionalNumber(value: unknown) {
@@ -118,6 +158,40 @@ function optionalNumber(value: unknown) {
   }
 
   return n(value);
+}
+
+function isValidUUID(value: unknown): value is string {
+  if (typeof value !== "string") {
+    return false;
+  }
+
+  return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
+    value
+  );
+}
+
+function isTestEnvironment(): boolean {
+  const rawUrl =
+    process.env.NEXT_PUBLIC_SUPABASE_URL;
+
+  if (!rawUrl) {
+    return false;
+  }
+
+  try {
+    const url = new URL(rawUrl);
+
+    return (
+      url.protocol === "https:" &&
+      url.hostname === TEST_SUPABASE_HOST &&
+      (url.pathname === "/" ||
+        url.pathname === "") &&
+      !url.username &&
+      !url.password
+    );
+  } catch {
+    return false;
+  }
 }
 
 function cloudRowToTrade(
@@ -208,6 +282,121 @@ function tradeToCloudRow(
   };
 }
 
+/*
+ * Updates intentionally exclude:
+ * - id
+ * - user_id
+ * - source_key
+ * - source
+ *
+ * This preserves the identity and provenance
+ * of an existing trading record.
+ */
+function tradeToUpdateRow(trade: Trade) {
+  return {
+    trade_date: trade.date,
+    symbol: trade.symbol.trim().toUpperCase(),
+    side: trade.side || null,
+    direction: trade.direction || null,
+    quantity: trade.quantity,
+    entry: trade.entry,
+    exit: trade.exit,
+    profit: trade.profit,
+    gross_profit:
+      trade.grossProfit ?? trade.profit,
+    fees: trade.fees ?? 0,
+    commission: trade.commission ?? 0,
+    risk: trade.risk,
+    stop_price: trade.stop ?? null,
+    target_price: trade.target ?? null,
+    strategy: trade.strategy || null,
+    broker: trade.broker || null,
+    account: trade.account || null,
+    route: trade.route || null,
+    notes: trade.notes || null,
+    screenshot_url: trade.screenshotUrl || null,
+    is_open: Boolean(trade.open),
+  };
+}
+
+function validateTradeForUpdate(
+  trade: Trade
+): string | null {
+  if (!isValidUUID(trade.id)) {
+    return "Invalid Supabase trade ID.";
+  }
+
+  if (
+    !trade.symbol ||
+    !trade.symbol.trim()
+  ) {
+    return "A trade symbol is required.";
+  }
+
+  if (
+    !trade.date ||
+    !Number.isFinite(
+      new Date(trade.date).getTime()
+    )
+  ) {
+    return "A valid trade date is required.";
+  }
+
+  if (
+    !Number.isFinite(trade.quantity) ||
+    !Number.isInteger(trade.quantity) ||
+    trade.quantity <= 0
+  ) {
+    return "Quantity must be a positive whole number.";
+  }
+
+  if (
+    !Number.isFinite(trade.entry) ||
+    trade.entry <= 0
+  ) {
+    return "Entry price must be greater than zero.";
+  }
+
+  if (
+    !Number.isFinite(trade.exit) ||
+    (trade.open
+      ? trade.exit < 0
+      : trade.exit <= 0)
+  ) {
+    return "Invalid exit price.";
+  }
+
+  const numericValues = [
+    trade.profit,
+    trade.risk,
+    trade.grossProfit ?? trade.profit,
+    trade.fees ?? 0,
+    trade.commission ?? 0,
+    trade.stop ?? 0,
+    trade.target ?? 0,
+  ];
+
+  if (
+    numericValues.some(
+      (value) => !Number.isFinite(value)
+    )
+  ) {
+    return "Trade contains an invalid number.";
+  }
+
+  if (
+    trade.risk < 0 ||
+    (trade.fees ?? 0) < 0 ||
+    (trade.commission ?? 0) < 0 ||
+    (trade.stop ?? 0) < 0 ||
+    (trade.target ?? 0) < 0
+  ) {
+    return "Risk, fees, stop, and target cannot be negative.";
+  }
+
+  return null;
+}
+
 function localKey(userId: string) {
   return `trades:${userId}`;
 }
@@ -215,7 +404,7 @@ function localKey(userId: string) {
 export function TradesProvider({
   children,
 }: {
-  children: React.ReactNode;
+  children: ReactNode;
 }) {
   const [trades, setTradesState] =
     useState<Trade[]>([]);
@@ -241,10 +430,33 @@ export function TradesProvider({
   const authGeneration =
     useRef(0);
 
+  const canManageTrades =
+    isTestEnvironment();
+
   const setVisibleTrades = useCallback(
     (nextTrades: Trade[]) => {
       tradesRef.current = nextTrades;
       setTradesState(nextTrades);
+    },
+    []
+  );
+
+  const saveLocalSnapshot = useCallback(
+    (
+      userId: string,
+      nextTrades: Trade[]
+    ) => {
+      try {
+        localStorage.setItem(
+          localKey(userId),
+          JSON.stringify(nextTrades)
+        );
+      } catch (storageError) {
+        console.warn(
+          "Local backup failed:",
+          storageError
+        );
+      }
     },
     []
   );
@@ -273,7 +485,8 @@ export function TradesProvider({
 
         if (
           cancelled ||
-          generation !== authGeneration.current
+          generation !==
+            authGeneration.current
         ) {
           return;
         }
@@ -300,7 +513,8 @@ export function TradesProvider({
 
         if (
           cancelled ||
-          generation !== authGeneration.current ||
+          generation !==
+            authGeneration.current ||
           activeUserId.current !== user.id
         ) {
           return;
@@ -311,6 +525,7 @@ export function TradesProvider({
         ).map(cloudRowToTrade);
 
         const key = localKey(user.id);
+
         const backupKey =
           `trades_precloud_backup:${user.id}`;
 
@@ -352,7 +567,8 @@ export function TradesProvider({
 
         if (
           !cancelled &&
-          generation === authGeneration.current
+          generation ===
+            authGeneration.current
         ) {
           const userId =
             activeUserId.current;
@@ -390,7 +606,8 @@ export function TradesProvider({
       } finally {
         if (
           !cancelled &&
-          generation === authGeneration.current
+          generation ===
+            authGeneration.current
         ) {
           setStorageLoaded(true);
         }
@@ -405,6 +622,7 @@ export function TradesProvider({
       (_event, session) => {
         if (!session?.user) {
           authGeneration.current += 1;
+
           activeUserId.current = null;
 
           setVisibleTrades([]);
@@ -425,6 +643,10 @@ export function TradesProvider({
     };
   }, [setVisibleTrades]);
 
+  /*
+   * Existing insert-only saving.
+   * This behavior is preserved.
+   */
   const addTrades = useCallback(
     async (
       newTrades: Trade[]
@@ -517,11 +739,13 @@ export function TradesProvider({
           }
         );
 
-        const { data: existing, error: readError } =
-          await supabase
-            .from("trades")
-            .select("source_key")
-            .eq("user_id", user.id);
+        const {
+          data: existing,
+          error: readError,
+        } = await supabase
+          .from("trades")
+          .select("source_key")
+          .eq("user_id", user.id);
 
         if (readError) {
           throw readError;
@@ -539,7 +763,8 @@ export function TradesProvider({
         );
 
         const skipped =
-          newTrades.length - toInsert.length;
+          newTrades.length -
+          toInsert.length;
 
         if (toInsert.length === 0) {
           return {
@@ -567,13 +792,13 @@ export function TradesProvider({
             )
         );
 
-        // INSERT ONLY.
-        // Never update or delete existing rows.
-        const { data: inserted, error: insertError } =
-          await supabase
-            .from("trades")
-            .insert(rows)
-            .select("*");
+        const {
+          data: inserted,
+          error: insertError,
+        } = await supabase
+          .from("trades")
+          .insert(rows)
+          .select("*");
 
         if (insertError) {
           throw insertError;
@@ -626,17 +851,10 @@ export function TradesProvider({
 
         setVisibleTrades(updated);
 
-        try {
-          localStorage.setItem(
-            localKey(user.id),
-            JSON.stringify(updated)
-          );
-        } catch (storageError) {
-          console.warn(
-            "Local backup failed:",
-            storageError
-          );
-        }
+        saveLocalSnapshot(
+          user.id,
+          updated
+        );
 
         console.info(
           `Confirmed ${savedRows.length} new trades in Supabase.`
@@ -674,6 +892,368 @@ export function TradesProvider({
     [
       storageLoaded,
       setVisibleTrades,
+      saveLocalSnapshot,
+    ]
+  );
+
+  /*
+   * New: update one existing trade.
+   *
+   * Available only in EdgeLog-Test.
+   */
+  const updateTrade = useCallback(
+    async (
+      updatedTrade: Trade
+    ): Promise<TradeMutationResult> => {
+      if (!isTestEnvironment()) {
+        return {
+          success: false,
+          error:
+            "Trade editing is disabled outside EdgeLog-Test.",
+        };
+      }
+
+      if (
+        !storageLoaded ||
+        !activeUserId.current
+      ) {
+        return {
+          success: false,
+          error:
+            "Trading records are not ready.",
+        };
+      }
+
+      if (busyRef.current) {
+        return {
+          success: false,
+          error:
+            "Another database operation is in progress.",
+        };
+      }
+
+      const validationError =
+        validateTradeForUpdate(updatedTrade);
+
+      if (validationError) {
+        return {
+          success: false,
+          error: validationError,
+        };
+      }
+
+      const tradeId =
+        String(updatedTrade.id);
+
+      const existingTrade =
+        tradesRef.current.find(
+          (trade) =>
+            String(trade.id) === tradeId
+        );
+
+      if (!existingTrade) {
+        return {
+          success: false,
+          error:
+            "The selected trade was not found. Refresh EdgeLog before editing.",
+        };
+      }
+
+      busyRef.current = true;
+      setSyncing(true);
+      setSyncError(null);
+
+      const expectedUserId =
+        activeUserId.current;
+
+      const expectedGeneration =
+        authGeneration.current;
+
+      try {
+        const supabase = createClient();
+
+        const {
+          data: { user },
+          error: userError,
+        } = await supabase.auth.getUser();
+
+        if (
+          userError ||
+          !user ||
+          user.id !== expectedUserId ||
+          expectedGeneration !==
+            authGeneration.current
+        ) {
+          throw new Error(
+            "Authentication changed. Update cancelled."
+          );
+        }
+
+        if (!isTestEnvironment()) {
+          throw new Error(
+            "Test environment verification failed."
+          );
+        }
+
+        const changes =
+          tradeToUpdateRow(updatedTrade);
+
+        const {
+          data: updatedRows,
+          error: updateError,
+        } = await supabase
+          .from("trades")
+          .update(changes)
+          .eq("id", tradeId)
+          .eq("user_id", user.id)
+          .select("*");
+
+        if (updateError) {
+          throw updateError;
+        }
+
+        const confirmedRows =
+          (updatedRows || []) as CloudTradeRow[];
+
+        if (confirmedRows.length !== 1) {
+          throw new Error(
+            "Supabase did not confirm exactly one updated trade. Check the database before retrying."
+          );
+        }
+
+        if (
+          expectedGeneration !==
+            authGeneration.current ||
+          activeUserId.current !== user.id
+        ) {
+          throw new Error(
+            "Account changed during updating. Refresh EdgeLog."
+          );
+        }
+
+        const confirmedTrade =
+          cloudRowToTrade(confirmedRows[0]);
+
+        const nextTrades =
+          tradesRef.current.map(
+            (trade) =>
+              String(trade.id) === tradeId
+                ? confirmedTrade
+                : trade
+          );
+
+        setVisibleTrades(nextTrades);
+
+        saveLocalSnapshot(
+          user.id,
+          nextTrades
+        );
+
+        return {
+          success: true,
+        };
+      } catch (error) {
+        const message =
+          error instanceof Error
+            ? error.message
+            : "Unknown update error.";
+
+        console.error(
+          "Trade update failed:",
+          error
+        );
+
+        setSyncError(message);
+
+        return {
+          success: false,
+          error: message,
+        };
+      } finally {
+        busyRef.current = false;
+        setSyncing(false);
+      }
+    },
+    [
+      storageLoaded,
+      setVisibleTrades,
+      saveLocalSnapshot,
+    ]
+  );
+
+  /*
+   * New: delete one existing trade.
+   *
+   * Available only in EdgeLog-Test.
+   *
+   * Confirmation must be requested by
+   * the calling UI before invoking this.
+   */
+  const deleteTrade = useCallback(
+    async (
+      tradeId: string
+    ): Promise<TradeMutationResult> => {
+      if (!isTestEnvironment()) {
+        return {
+          success: false,
+          error:
+            "Trade deletion is disabled outside EdgeLog-Test.",
+        };
+      }
+
+      if (!isValidUUID(tradeId)) {
+        return {
+          success: false,
+          error:
+            "Invalid Supabase trade ID.",
+        };
+      }
+
+      if (
+        !storageLoaded ||
+        !activeUserId.current
+      ) {
+        return {
+          success: false,
+          error:
+            "Trading records are not ready.",
+        };
+      }
+
+      if (busyRef.current) {
+        return {
+          success: false,
+          error:
+            "Another database operation is in progress.",
+        };
+      }
+
+      const existingTrade =
+        tradesRef.current.find(
+          (trade) =>
+            String(trade.id) === tradeId
+        );
+
+      if (!existingTrade) {
+        return {
+          success: false,
+          error:
+            "The selected trade was not found.",
+        };
+      }
+
+      busyRef.current = true;
+      setSyncing(true);
+      setSyncError(null);
+
+      const expectedUserId =
+        activeUserId.current;
+
+      const expectedGeneration =
+        authGeneration.current;
+
+      try {
+        const supabase = createClient();
+
+        const {
+          data: { user },
+          error: userError,
+        } = await supabase.auth.getUser();
+
+        if (
+          userError ||
+          !user ||
+          user.id !== expectedUserId ||
+          expectedGeneration !==
+            authGeneration.current
+        ) {
+          throw new Error(
+            "Authentication changed. Deletion cancelled."
+          );
+        }
+
+        if (!isTestEnvironment()) {
+          throw new Error(
+            "Test environment verification failed."
+          );
+        }
+
+        const {
+          data: deletedRows,
+          error: deleteError,
+        } = await supabase
+          .from("trades")
+          .delete()
+          .eq("id", tradeId)
+          .eq("user_id", user.id)
+          .select("id");
+
+        if (deleteError) {
+          throw deleteError;
+        }
+
+        if (
+          !deletedRows ||
+          deletedRows.length !== 1 ||
+          deletedRows[0].id !== tradeId
+        ) {
+          throw new Error(
+            "Supabase did not confirm deletion of exactly one trade. Check the database before retrying."
+          );
+        }
+
+        if (
+          expectedGeneration !==
+            authGeneration.current ||
+          activeUserId.current !== user.id
+        ) {
+          throw new Error(
+            "Account changed during deletion. Refresh EdgeLog."
+          );
+        }
+
+        const nextTrades =
+          tradesRef.current.filter(
+            (trade) =>
+              String(trade.id) !== tradeId
+          );
+
+        setVisibleTrades(nextTrades);
+
+        saveLocalSnapshot(
+          user.id,
+          nextTrades
+        );
+
+        return {
+          success: true,
+        };
+      } catch (error) {
+        const message =
+          error instanceof Error
+            ? error.message
+            : "Unknown deletion error.";
+
+        console.error(
+          "Trade deletion failed:",
+          error
+        );
+
+        setSyncError(message);
+
+        return {
+          success: false,
+          error: message,
+        };
+      } finally {
+        busyRef.current = false;
+        setSyncing(false);
+      }
+    },
+    [
+      storageLoaded,
+      setVisibleTrades,
+      saveLocalSnapshot,
     ]
   );
 
@@ -691,9 +1271,12 @@ export function TradesProvider({
   }
 
   function setTrades(newTrades: Trade[]) {
-    // Legacy compatibility:
-    // Only insert records not already in the cloud.
-    // Never replace or delete existing records.
+    /*
+     * Legacy compatibility.
+     *
+     * Only inserts new records.
+     * Never replaces the entire cloud list.
+     */
 
     if (!Array.isArray(newTrades)) {
       return;
@@ -715,8 +1298,11 @@ export function TradesProvider({
         storageLoaded,
         syncing,
         syncError,
+        canManageTrades,
         addTrade,
         addTrades,
+        updateTrade,
+        deleteTrade,
         setTrades,
         clearTrades,
       }}
