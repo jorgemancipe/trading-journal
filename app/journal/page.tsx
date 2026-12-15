@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import { createClient } from "../../lib/supabase/client";
 
 type JournalEntry = {
@@ -32,20 +32,23 @@ export default function JournalPage() {
   const [status, setStatus] = useState("");
   const [error, setError] = useState("");
 
-  const loadEntry = useCallback(async (date: string) => {
-    setLoading(true);
-    setStatus("");
-    setError("");
+  useEffect(() => {
+  let cancelled = false;
 
+  async function loadEntry() {
     try {
       const supabase = createClient();
+
       const {
         data: { user },
         error: userError,
       } = await supabase.auth.getUser();
 
+      if (cancelled) return;
+
       if (userError || !user) {
-        throw userError || new Error("No authenticated user was found.");
+        throw userError ||
+          new Error("No authenticated user was found.");
       }
 
       const { data, error: loadError } = await supabase
@@ -53,10 +56,15 @@ export default function JournalPage() {
         .select(
           "id, journal_date, session_notes, trading_focus, mistakes, lessons"
         )
-        .eq("journal_date", date)
+        .eq("user_id", user.id)
+        .eq("journal_date", journalDate)
         .maybeSingle();
 
-      if (loadError) throw loadError;
+      if (cancelled) return;
+
+      if (loadError) {
+        throw loadError;
+      }
 
       const entry = data as JournalEntry | null;
 
@@ -71,26 +79,40 @@ export default function JournalPage() {
           ? "Saved journal loaded from Supabase."
           : "No journal entry exists for this date yet."
       );
+
+      setError("");
     } catch (loadFailure) {
+      if (cancelled) return;
+
       console.error("Journal load failed:", loadFailure);
+
       setEntryId(null);
       setNotes("");
       setFocus("");
       setMistakes("");
       setLessons("");
+
       setError(
         loadFailure instanceof Error
           ? loadFailure.message
           : "Journal load failed."
       );
-    } finally {
-      setLoading(false);
-    }
-  }, []);
 
-  useEffect(() => {
-    void loadEntry(journalDate);
-  }, [journalDate, loadEntry]);
+      setStatus("");
+    } finally {
+      if (!cancelled) {
+        setLoading(false);
+      }
+    }
+  }
+
+  void loadEntry();
+
+  return () => {
+    cancelled = true;
+  };
+}, [journalDate]);
+
 
   async function saveJournal() {
     setSaving(true);
@@ -169,7 +191,12 @@ export default function JournalPage() {
             <input
               type="date"
               value={journalDate}
-              onChange={(event) => setJournalDate(event.target.value)}
+              onChange={(event) => {
+  setLoading(true);
+  setStatus("");
+  setError("");
+  setJournalDate(event.target.value);
+}}
               className="mt-2 rounded-xl border border-slate-700 bg-slate-900 px-4 py-3 text-sm text-white outline-none focus:border-emerald-500"
             />
           </label>
