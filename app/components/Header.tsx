@@ -8,12 +8,12 @@ export default function Header() {
   const totalTrades = trades.length;
 
   const netPnl = trades.reduce(
-    (sum, trade: any) => sum + Number(trade.profit || 0),
+    (sum, trade) => sum + Number(trade.profit || 0),
     0
   );
 
   const wins = trades.filter(
-    (trade: any) => Number(trade.profit) > 0
+    (trade) => Number(trade.profit) > 0
   ).length;
 
   const winRate =
