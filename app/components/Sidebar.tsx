@@ -96,11 +96,9 @@ export default function Sidebar() {
     );
 
   useEffect(() => {
-    if (isPublicRoute) {
-      setEmail("");
-      setDisplayName("");
-      return;
-    }
+  if (isPublicRoute) {
+    return;
+  }
 
     let cancelled = false;
 
