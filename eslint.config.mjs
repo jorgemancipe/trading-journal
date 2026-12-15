@@ -5,13 +5,26 @@ import nextTs from "eslint-config-next/typescript";
 const eslintConfig = defineConfig([
   ...nextVitals,
   ...nextTs,
-  // Override default ignores of eslint-config-next.
+
   globalIgnores([
-    // Default ignores of eslint-config-next:
+    // Next.js generated files
     ".next/**",
     "out/**",
     "build/**",
     "next-env.d.ts",
+
+    // Historical EdgeLog backups
+    "**/*.backup.tsx",
+    "**/*-backup.tsx",
+    "**/*.local-backup.tsx",
+    "**/*.before-*.tsx",
+    "**/*.pre-*.tsx",
+
+    // Historical JavaScript and TypeScript backups
+    "**/*.backup.ts",
+    "**/*-backup.ts",
+    "**/*.before-*.ts",
+    "**/*.pre-*.ts",
   ]),
 ]);
 
