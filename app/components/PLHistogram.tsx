@@ -95,7 +95,7 @@ export default function PLHistogram({ trades }: { trades: Trade[] }) {
           />
           <YAxis allowDecimals={false} />
           <Tooltip
-            formatter={(value: any) => [`${value}`, "Count"]}
+            formatter={(value) => [`${value}`, "Count"]}
             labelFormatter={(label) => `Range: ${label}`}
           />
           <Bar dataKey="count">
