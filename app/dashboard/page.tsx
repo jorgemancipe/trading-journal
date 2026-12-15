@@ -123,15 +123,10 @@ export default function DashboardPage() {
     return "A";
   }
 
-  const gradedTrades = useMemo(
-    () =>
-      riskQualifiedTrades.map((trade) => ({
-        ...trade,
-        grade: gradeTrade(trade),
-      })),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [riskQualifiedTrades, regime, allowedStrategies.join("|")]
-  );
+  const gradedTrades = riskQualifiedTrades.map((trade) => ({
+  ...trade,
+  grade: gradeTrade(trade),
+}));
 
   const aTrades = gradedTrades.filter((trade) => trade.grade === "A");
   const abTrades = gradedTrades.filter(
