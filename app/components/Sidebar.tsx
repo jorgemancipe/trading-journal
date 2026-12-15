@@ -6,7 +6,29 @@ import { useEffect, useState } from "react";
 
 import { createClient } from "../../lib/supabase/client";
 import SignOutButton from "./SignOutButton";
+const TEST_SUPABASE_HOST =
+  "jtzpalufdlhiqrwqzruj.supabase.co";
 
+function getEnvironmentLabel(): string {
+  const url =
+    process.env.NEXT_PUBLIC_SUPABASE_URL;
+
+  if (!url) {
+    return "UNVERIFIED ENVIRONMENT";
+  }
+
+  try {
+    const hostname = new URL(url).hostname;
+
+    if (hostname === TEST_SUPABASE_HOST) {
+      return "TEST ENVIRONMENT";
+    }
+
+    return "PRODUCTION";
+  } catch {
+    return "UNVERIFIED ENVIRONMENT";
+  }
+}
 const navigation = [
   { name: "Dashboard", href: "/dashboard" },
   { name: "Trades", href: "/trades" },
@@ -251,7 +273,7 @@ export default function Sidebar() {
           </div>
 
           <div className="mt-1 text-sm font-medium text-white">
-            Production
+            {getEnvironmentLabel()}
           </div>
 
           <p className="mt-2 text-xs leading-5 text-slate-500">
