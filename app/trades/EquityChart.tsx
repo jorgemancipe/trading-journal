@@ -15,13 +15,13 @@ import {
 } from "recharts";
 
 export default function EquityChart() {
-  const { trades } = useTrades() as any;
+  const { trades } = useTrades();
 
   const [mode, setMode] = useState<"NET" | "GROSS">("NET");
   const [maxDD, setMaxDD] = useState(-2000);
   const [dailyLimit, setDailyLimit] = useState(-1000);
 
-  function n(value: any) {
+  function n(value: unknown) {
     const result = Number(value);
     return Number.isFinite(result) ? result : 0;
   }
@@ -64,9 +64,7 @@ export default function EquityChart() {
     let peak = 0;
     let maximumDrawdown = 0;
 
-    const sortedTrades = [
-      ...(Array.isArray(trades) ? trades : []),
-    ].sort((a: any, b: any) => {
+    const sortedTrades = [...trades].sort((a, b) => {
       return (
         new Date(a.date).getTime() -
         new Date(b.date).getTime()
@@ -74,8 +72,17 @@ export default function EquityChart() {
     });
    
 
-    const data = sortedTrades.map(
-      (trade: any, index: number) => {
+    const data: {
+      trade: number;
+      symbol: string;
+      date: string;
+      pnl: number;
+      equity: number;
+      peak: number;
+      drawdown: number;
+    }[] = [];
+
+    for (const [index, trade] of sortedTrades.entries()) {
         const pnl =
           mode === "NET"
             ? n(trade.profit)
@@ -91,7 +98,7 @@ export default function EquityChart() {
           drawdown
         );
 
-        return {
+        data.push({
           trade: index + 1,
           symbol: trade.symbol || "UNKNOWN",
           date:
@@ -102,9 +109,8 @@ export default function EquityChart() {
           equity,
           peak,
           drawdown,
-        };
-      }
-    );
+        });
+    }
 
     return {
       data,
@@ -135,18 +141,16 @@ export default function EquityChart() {
   }
 
   let equity = 0;
+  const result: { day: string; pnl: number; equity: number }[] = [];
 
-  return Object.entries(byDay)
-    .sort(([a], [b]) => a.localeCompare(b))
-    .map(([day, pnl]) => {
-      equity += pnl;
+  for (const [day, pnl] of Object.entries(byDay).sort(([a], [b]) =>
+    a.localeCompare(b)
+  )) {
+    equity += pnl;
+    result.push({ day, pnl, equity });
+  }
 
-      return {
-        day,
-        pnl,
-        equity,
-      };
-    });
+  return result;
     }, [trades, mode]);
     
   return (
@@ -248,7 +252,7 @@ export default function EquityChart() {
                 labelFormatter={(value) =>
                   `Trade ${value}`
                 }
-                formatter={(value: any, name: any) => [
+                formatter={(value, name) => [
                   fmt(n(value)),
                   name,
                 ]}
@@ -328,7 +332,7 @@ export default function EquityChart() {
               border: "1px solid #334155",
               borderRadius: "8px",
             }}
-            formatter={(value: any) => [
+            formatter={(value) => [
               fmt(n(value)),
               "Equity",
             ]}

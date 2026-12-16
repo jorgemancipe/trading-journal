@@ -4,8 +4,7 @@ import { useMemo } from "react";
 import { useTrades } from "../context/TradesContext";
 
 export default function TradeCountByDate() {
-  const ctx = useTrades() as any;
-  const trades = Array.isArray(ctx?.trades) ? ctx.trades : [];
+  const { trades } = useTrades();
 
   const data = useMemo(() => {
     const counts: Record<

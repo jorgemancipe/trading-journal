@@ -44,7 +44,7 @@ const STARTER_PLAYBOOKS = [
 ];
 
 export default function PlaybooksPage() {
-  const { trades } = useTrades() as any;
+  const { trades } = useTrades();
   const [playbooks, setPlaybooks] = useState<Playbook[]>([]);
   const [selectedPlaybook, setSelectedPlaybook] = useState("ALL");
   const [form, setForm] = useState<PlaybookForm>(EMPTY_FORM);
@@ -53,15 +53,14 @@ export default function PlaybooksPage() {
   const [status, setStatus] = useState("");
   const [error, setError] = useState("");
 
-  function n(value: any) {
+  function n(value: unknown) {
     const result = Number(value);
     return Number.isFinite(result) ? result : 0;
   }
 
-  const loadPlaybooks = useCallback(async () => {
-    setLoading(true);
-    setError("");
-
+  // Reads playbooks from Supabase. State updates happen only after the
+  // first await, so this is safe to call from the initial-load effect.
+  const fetchPlaybooks = useCallback(async () => {
     try {
       const supabase = createClient();
       const {
@@ -101,9 +100,27 @@ export default function PlaybooksPage() {
     }
   }, []);
 
+  // Reload with the spinner shown (used after save/delete).
+  const loadPlaybooks = useCallback(async () => {
+    setLoading(true);
+    setError("");
+    await fetchPlaybooks();
+  }, [fetchPlaybooks]);
+
   useEffect(() => {
-    void loadPlaybooks();
-  }, [loadPlaybooks]);
+    let cancelled = false;
+
+    async function initialLoad() {
+      await Promise.resolve();
+      if (!cancelled) await fetchPlaybooks();
+    }
+
+    void initialLoad();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [fetchPlaybooks]);
 
   const strategyNames = useMemo(() => {
     const names = new Set<string>();
@@ -111,7 +128,7 @@ export default function PlaybooksPage() {
     STARTER_PLAYBOOKS.forEach((item) => names.add(item.name));
     playbooks.forEach((item) => names.add(item.name));
 
-    trades.forEach((trade: any) => {
+    trades.forEach((trade) => {
       const strategy = String(trade.strategy || "").trim();
       if (strategy && strategy.toUpperCase() !== "IMPORT") {
         names.add(strategy);
@@ -124,7 +141,7 @@ export default function PlaybooksPage() {
   const stats = useMemo(() => {
     return strategyNames.map((strategy) => {
       const matchingTrades = trades.filter(
-        (trade: any) =>
+        (trade) =>
           String(trade.strategy || "").trim().toLowerCase() ===
           strategy.toLowerCase()
       );
@@ -133,7 +150,7 @@ export default function PlaybooksPage() {
       let wins = 0;
       let losses = 0;
 
-      matchingTrades.forEach((trade: any) => {
+      matchingTrades.forEach((trade) => {
         const profit = n(trade.profit);
         pnl += profit;
         if (profit > 0) wins += 1;

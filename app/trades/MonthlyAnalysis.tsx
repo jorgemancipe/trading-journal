@@ -83,10 +83,7 @@ function strategyName(value: unknown) {
 }
 
 export default function MonthlyAnalysis() {
-  const context = useTrades() as any;
-  const trades = Array.isArray(context?.trades)
-    ? context.trades
-    : [];
+  const { trades } = useTrades();
 
   const months = useMemo<MonthlyResult[]>(() => {
     const results: Record<
@@ -511,7 +508,10 @@ function EmptyState({
 function StrategyTooltip({
   active,
   payload,
-}: any) {
+}: {
+  active?: boolean;
+  payload?: ReadonlyArray<{ payload: StrategyResult }>;
+}) {
   if (!active || !payload?.length) {
     return null;
   }

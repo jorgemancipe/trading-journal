@@ -13,8 +13,7 @@ import {
 } from "recharts";
 
 export default function DailyScoreChart() {
-  const ctx = useTrades() as any;
-  const trades = Array.isArray(ctx?.trades) ? ctx.trades : [];
+  const { trades } = useTrades();
 
   const data = useMemo(() => {
     const byDay: Record<

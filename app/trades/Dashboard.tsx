@@ -1,9 +1,9 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { useTrades } from "../context/TradesContext";
+import { useTrades, type Trade } from "../context/TradesContext";
 
-function n(v: any) {
+function n(v: unknown) {
   const x = Number(v);
   return Number.isFinite(x) ? x : 0;
 }
@@ -14,15 +14,14 @@ function f(v: number) {
 const DAY_NAMES = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 
 export default function Dashboard() {
-  const ctx = useTrades() as any;
-  const trades = Array.isArray(ctx?.trades) ? ctx.trades : [];
+  const { trades } = useTrades();
 
   const [mode, setMode] = useState<"NET" | "GROSS">("NET");
 
-  const pnl = (t: any) =>
-    mode === "NET" ? n(t.profit) : n(t.grossProfit || t.profit);
-
   const stats = useMemo(() => {
+    const pnl = (t: Trade) =>
+      mode === "NET" ? n(t.profit) : n(t.grossProfit || t.profit);
+
     let wins = 0;
     let losses = 0;
     let winSum = 0;
@@ -35,9 +34,9 @@ export default function Dashboard() {
     let maxWin = 0;
     let maxLoss = 0;
 
-    const byHour: any = {};
-    const byDay: any = {};
-    const bySymbol: any = {};
+    const byHour: Record<string, { pnl: number }> = {};
+    const byDay: Record<string, { pnl: number }> = {};
+    const bySymbol: Record<string, { pnl: number }> = {};
     const byDate: Record<
       string,
       {
@@ -101,18 +100,18 @@ export default function Dashboard() {
     const avgLoss = losses ? lossSum / losses : 0;
     const pf = lossSum ? winSum / lossSum : 0;
 
-    const bestHour = Object.entries(byHour).sort((a: any, b: any) => b[1].pnl - a[1].pnl)[0];
-    const worstHour = Object.entries(byHour).sort((a: any, b: any) => a[1].pnl - b[1].pnl)[0];
+    const bestHour = Object.entries(byHour).sort((a, b) => b[1].pnl - a[1].pnl)[0];
+    const worstHour = Object.entries(byHour).sort((a, b) => a[1].pnl - b[1].pnl)[0];
 
-    const bestDay = Object.entries(byDay).sort((a: any, b: any) => b[1].pnl - a[1].pnl)[0];
-    const worstDay = Object.entries(byDay).sort((a: any, b: any) => a[1].pnl - b[1].pnl)[0];
+    const bestDay = Object.entries(byDay).sort((a, b) => b[1].pnl - a[1].pnl)[0];
+    const worstDay = Object.entries(byDay).sort((a, b) => a[1].pnl - b[1].pnl)[0];
 
-    const bestSymbol = Object.entries(bySymbol).sort((a: any, b: any) => b[1].pnl - a[1].pnl)[0];
-    const worstSymbol = Object.entries(bySymbol).sort((a: any, b: any) => a[1].pnl - b[1].pnl)[0];
+    const bestSymbol = Object.entries(bySymbol).sort((a, b) => b[1].pnl - a[1].pnl)[0];
+    const worstSymbol = Object.entries(bySymbol).sort((a, b) => a[1].pnl - b[1].pnl)[0];
 
     // ✅ Daily scoring engine
     const dailyScores = Object.entries(byDate)
-      .map(([date, d]: any) => {
+      .map(([date, d]) => {
         let score = 100;
 
         const dailyWinRate = d.trades ? (d.wins / d.trades) * 100 : 0;
@@ -309,7 +308,7 @@ export default function Dashboard() {
             </div>
 
             <div className="grid grid-cols-1 md:grid-cols-5 gap-2">
-              {stats.dailyScores.slice(-5).map((d: any) => (
+              {stats.dailyScores.slice(-5).map((d) => (
                 <div key={d.date} className="bg-slate-800 p-3 rounded-lg text-center">
                   <div className="text-xs text-gray-400">{d.date}</div>
                   <div className={`text-xl font-bold ${dailyScoreColor(d.score)}`}>{d.score}</div>
@@ -373,7 +372,7 @@ export default function Dashboard() {
   );
 }
 
-function Metric({ label, value }: any) {
+function Metric({ label, value }: { label: string; value: string }) {
   return (
     <div className="bg-slate-900 p-4 rounded-xl">
       <div className="text-gray-400 text-xs">{label}</div>

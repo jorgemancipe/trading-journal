@@ -4,8 +4,7 @@ import { useMemo } from "react";
 import { useTrades } from "../context/TradesContext";
 
 export default function CalendarHeatmap() {
-  const ctx = useTrades() as any;
-  const trades = Array.isArray(ctx?.trades) ? ctx.trades : [];
+  const { trades } = useTrades();
 
   const dailyData = useMemo(() => {
     const days: Record<string, number> = {};

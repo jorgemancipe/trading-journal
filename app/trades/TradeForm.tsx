@@ -13,7 +13,6 @@ export default function TradeForm() {
   const [exit, setExit] = useState(0);
   const [risk, setRisk] = useState(0);
   const [strategy, setStrategy] = useState("ORB");
-  const [notes, setNotes] = useState("");
   // ✅ Live PnL
   const pnl = useMemo(() => {
     if (!quantity || !entry || !exit) return 0;
@@ -121,7 +120,7 @@ export default function TradeForm() {
           </label>
           <select
             value={side}
-            onChange={(e) => setSide(e.target.value as any)}
+            onChange={(e) => setSide(e.target.value as "Buy" | "Sell")}
             className="w-full border p-2 rounded text-black"
           >
             <option>Buy</option>
