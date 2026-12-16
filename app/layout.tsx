@@ -1,4 +1,4 @@
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
 import "./globals.css";
 
 import Sidebar from "./components/Sidebar";
@@ -7,6 +7,16 @@ import { TradesProvider } from "./context/TradesContext";
 export const metadata: Metadata = {
   title: "EdgeLog Trading Journal",
   description: "Import, analyze, and review your trades.",
+  applicationName: "EdgeLog",
+  appleWebApp: {
+    capable: true,
+    title: "EdgeLog",
+    statusBarStyle: "black-translucent",
+  },
+};
+
+export const viewport: Viewport = {
+  themeColor: "#070b12",
 };
 
 export default function RootLayout({
