@@ -12,12 +12,6 @@ import { createClient } from "../../lib/supabase/client";
 export default function LoginPage() {
   const router = useRouter();
 
-  const [email, setEmail] =
-    useState("");
-
-  const [password, setPassword] =
-    useState("");
-
   const [
     showPassword,
     setShowPassword,
@@ -33,6 +27,12 @@ export default function LoginPage() {
     event: FormEvent<HTMLFormElement>
   ) {
     event.preventDefault();
+
+    // Read the values straight from the form so that anything the
+    // browser autofilled (e.g. Firefox saved logins) is always used.
+    const formData = new FormData(event.currentTarget);
+    const email = String(formData.get("email") || "").trim();
+    const password = String(formData.get("password") || "");
 
     setError("");
     setLoading(true);
@@ -99,14 +99,9 @@ export default function LoginPage() {
 
             <input
               type="email"
+              name="email"
               required
               autoComplete="email"
-              value={email}
-              onChange={(event) =>
-                setEmail(
-                  event.target.value
-                )
-              }
               placeholder="you@example.com"
               className="mt-2 w-full rounded-xl border border-slate-700 bg-slate-950 px-4 py-3 text-white outline-none focus:border-emerald-500"
             />
@@ -128,14 +123,9 @@ export default function LoginPage() {
                     ? "text"
                     : "password"
                 }
+                name="password"
                 required
                 autoComplete="current-password"
-                value={password}
-                onChange={(event) =>
-                  setPassword(
-                    event.target.value
-                  )
-                }
                 placeholder="Your password"
                 className="w-full rounded-xl border border-slate-700 bg-slate-950 px-4 py-3 pr-20 text-white outline-none focus:border-emerald-500"
               />

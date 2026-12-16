@@ -6,7 +6,6 @@ import { FormEvent, useState } from "react";
 import { createClient } from "../../lib/supabase/client";
 
 export default function ForgotPasswordPage() {
-  const [email, setEmail] = useState("");
   const [loading, setLoading] =
     useState(false);
   const [message, setMessage] =
@@ -17,6 +16,11 @@ export default function ForgotPasswordPage() {
     event: FormEvent<HTMLFormElement>
   ) {
     event.preventDefault();
+
+    // Read from the form so browser-autofilled emails are always used.
+    const email = String(
+      new FormData(event.currentTarget).get("email") || ""
+    ).trim();
 
     setLoading(true);
     setMessage("");
@@ -88,12 +92,9 @@ export default function ForgotPasswordPage() {
 
             <input
               type="email"
+              name="email"
               required
               autoComplete="email"
-              value={email}
-              onChange={(event) =>
-                setEmail(event.target.value)
-              }
               placeholder="you@example.com"
               className="mt-2 w-full rounded-xl border border-slate-700 bg-slate-950 px-4 py-3 text-white outline-none focus:border-emerald-500"
             />
