@@ -238,6 +238,50 @@ function validDate(value: string): boolean {
   );
 }
 
+/**
+ * The current trading day in New York (market time) as YYYY-MM-DD.
+ * DAS exports only the current trading day, so this is almost always the
+ * right date. A new day starts at 4:00 a.m. New York time (pre-market), so
+ * a late-evening import on the West Coast still gets that day's date.
+ * Weekends roll back to Friday.
+ */
+function defaultTradingDate(now: Date = new Date()): string {
+  const parts = new Intl.DateTimeFormat("en-US", {
+    timeZone: "America/New_York",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    weekday: "short",
+    hour: "2-digit",
+    hourCycle: "h23",
+  }).formatToParts(now);
+
+  const get = (type: string) =>
+    parts.find((part) => part.type === type)?.value || "";
+
+  const date = new Date(
+    Number(get("year")),
+    Number(get("month")) - 1,
+    Number(get("day")),
+    12
+  );
+
+  if (Number(get("hour")) < 4) {
+    date.setDate(date.getDate() - 1);
+  }
+
+  // Roll Saturday/Sunday back to Friday.
+  while (date.getDay() === 0 || date.getDay() === 6) {
+    date.setDate(date.getDate() - 1);
+  }
+
+  const yyyy = date.getFullYear();
+  const mm = String(date.getMonth() + 1).padStart(2, "0");
+  const dd = String(date.getDate()).padStart(2, "0");
+
+  return `${yyyy}-${mm}-${dd}`;
+}
+
 function localDateTime(
   date: string,
   time: string
@@ -355,6 +399,30 @@ function tradeIdentity(trade: Trade): string {
   ].join("|");
 }
 
+/**
+ * DAS rows: use the file's own date when it has one (a Date column, or a
+ * Time value such as "12/16/2026 09:31:02"); otherwise combine the Time
+ * with the selected trading date.
+ */
+function dasDateTime(
+  row: Record<string, string>,
+  tradingDate: string
+): string {
+  const time = getValue(row, ["Time"]);
+  const dateColumn = getValue(row, ["Date", "Trade Date"]);
+
+  if (dateColumn) {
+    const day = parseOtherDate(dateColumn, tradingDate).slice(0, 10);
+    return localDateTime(day, time || "00:00:00");
+  }
+
+  if (/\d{1,4}[/-]\d{1,2}[/-]\d{1,4}/.test(time)) {
+    return parseOtherDate(time, tradingDate);
+  }
+
+  return localDateTime(tradingDate, time);
+}
+
 function parseExecutions(
   text: string,
   broker: BrokerType,
@@ -378,14 +446,26 @@ function parseExecutions(
 
   const headers = rows[0].map(normalizeHeader);
 
-  const required =
+  // Each required column, with the other names it may appear under.
+  const required: [string, string[]][] =
     broker === "DAS"
-      ? ["time", "symbol", "side", "price", "qty"]
-      : ["symbol"];
+      ? [
+          ["Time", ["Time"]],
+          ["Symbol", ["Symbol", "Symb"]],
+          ["Side", ["Side"]],
+          ["Price", ["Price"]],
+          ["Qty", ["Qty", "Quantity", "Shares"]],
+        ]
+      : [["Symbol", ["Symbol", "Symb", "Ticker"]]];
 
-  const missing = required.filter(
-    (name) => !headers.includes(name)
-  );
+  const missing = required
+    .filter(
+      ([, names]) =>
+        !names.some((name) =>
+          headers.includes(normalizeHeader(name))
+        )
+    )
+    .map(([label]) => label);
 
   if (missing.length > 0) {
     return {
@@ -414,6 +494,7 @@ function parseExecutions(
 
     const symbol = getValue(row, [
       "Symbol",
+      "Symb",
       "Ticker",
       "Underlying",
       "Instrument",
@@ -449,10 +530,7 @@ function parseExecutions(
 
     const rawDate =
       broker === "DAS"
-        ? localDateTime(
-            tradingDate,
-            getValue(row, ["Time"])
-          )
+        ? dasDateTime(row, tradingDate)
         : parseOtherDate(
             getValue(row, [
               "Date/Time",
@@ -780,7 +858,7 @@ export default function CSVImport() {
     useState<BrokerType>("DAS");
 
   const [tradingDate, setTradingDate] =
-    useState("");
+    useState(() => defaultTradingDate());
 
   const [fileName, setFileName] = useState("");
 
@@ -1032,6 +1110,7 @@ export default function CSVImport() {
           <input
             id="trading-date"
             type="date"
+            suppressHydrationWarning
             value={tradingDate}
             onChange={(event) => {
               setTradingDate(event.target.value);
@@ -1041,8 +1120,11 @@ export default function CSVImport() {
           />
 
           <p className="mt-1 text-xs text-slate-500">
-            DAS Trader files contain execution times
-            but may not include the trading date.
+            Filled in automatically with today&apos;s
+            date in New York time (Friday on weekends).
+            Change it only if your file is from another
+            day. If the file includes its own dates,
+            those are used instead.
           </p>
         </div>
 
