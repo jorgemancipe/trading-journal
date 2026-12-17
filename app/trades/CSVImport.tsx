@@ -12,8 +12,9 @@ import {
   loadCommissionSettings,
   type CommissionSettings,
 } from "../../lib/commissionSettings";
+import { useSchwabStatus } from "../../lib/schwab/useSchwabStatus";
 
-type BrokerType = "DAS" | "IBKR" | "Thinkorswim";
+type BrokerType = "DAS" | "IBKR" | "Thinkorswim" | "Schwab";
 type Side = "Buy" | "Sell";
 type Direction = "Long" | "Short";
 
@@ -428,6 +429,23 @@ function dasDateTime(
   }
 
   return localDateTime(tradingDate, time);
+}
+
+/**
+ * Looser match used only against trades from a DIFFERENT source (e.g. the
+ * same trade imported once from a DAS file and once from Schwab). Account
+ * names and exact times differ between sources, so compare the trading day,
+ * symbol, direction, size and prices.
+ */
+function crossSourceIdentity(trade: Trade): string {
+  return [
+    String(trade.date || "").slice(0, 10),
+    String(trade.symbol || "").trim().toUpperCase(),
+    String(trade.direction || trade.side || "").trim().toUpperCase(),
+    numberValue(trade.quantity),
+    numberValue(trade.entry).toFixed(2),
+    numberValue(trade.exit).toFixed(2),
+  ].join("|");
 }
 
 function parseExecutions(
@@ -858,6 +876,10 @@ export default function CSVImport() {
   const [commission, setCommission] =
     useState<CommissionSettings>(DEFAULT_COMMISSION);
 
+  const { status: schwabStatus } = useSchwabStatus();
+  const [schwabLoading, setSchwabLoading] = useState(false);
+  const [needsReconnect, setNeedsReconnect] = useState(false);
+
   useEffect(() => {
     let cancelled = false;
 
@@ -914,22 +936,44 @@ export default function CSVImport() {
 
     const seenTradeKeys = new Set<string>();
 
+    // Same trade already imported from another source (e.g. DAS vs Schwab).
+    const otherSourceKeys = new Map<string, Set<string>>();
+
+    for (const existing of trades) {
+      const broker = String(existing.broker || "").toUpperCase();
+      const key = crossSourceIdentity(existing);
+      const brokers = otherSourceKeys.get(key) || new Set<string>();
+      brokers.add(broker);
+      otherSourceKeys.set(key, brokers);
+    }
+
     const newTrades: BuiltTrade[] = [];
 
     let duplicateCount = 0;
+    let crossSourceCount = 0;
 
     for (const trade of previewTrades) {
       const sourceKey = trade.sourceKey;
 
       const fingerprint = tradeIdentity(trade);
 
+      const brokers = otherSourceKeys.get(crossSourceIdentity(trade));
+      const fromOtherSource = Boolean(
+        brokers &&
+          [...brokers].some(
+            (broker) => broker !== String(trade.broker || "").toUpperCase()
+          )
+      );
+
       if (
         existingSourceKeys.has(sourceKey) ||
         existingTradeKeys.has(fingerprint) ||
         seenSourceKeys.has(sourceKey) ||
-        seenTradeKeys.has(fingerprint)
+        seenTradeKeys.has(fingerprint) ||
+        fromOtherSource
       ) {
         duplicateCount++;
+        if (fromOtherSource) crossSourceCount++;
         continue;
       }
 
@@ -942,6 +986,7 @@ export default function CSVImport() {
     return {
       newTrades,
       duplicateCount,
+      crossSourceCount,
     };
   }, [previewTrades, trades]);
 
@@ -962,6 +1007,76 @@ export default function CSVImport() {
     setFileName("");
     setMessage("");
     setPreviewReady(false);
+  }
+
+  /**
+   * Builds the preview from executions (from a file or from Schwab).
+   * `brokerCosts` = the source reports real commissions/fees (Schwab), so the
+   * Settings rate is not applied.
+   */
+  function showPreview(
+    parsed: ParseResult,
+    brokerCosts: boolean
+  ) {
+    const commissionNotes: string[] = [];
+
+    if (brokerCosts) {
+      commissionNotes.push(
+        "Commissions and fees come from Schwab (exact amounts per execution)."
+      );
+    } else {
+      // Files without their own commission (DAS exports) use the rate
+      // saved in Settings > Commissions & Fees.
+      const fileHasCosts = parsed.executions.some(
+        (execution) =>
+          execution.commission !== 0 || execution.fees !== 0
+      );
+
+      if (!fileHasCosts && parsed.executions.length > 0) {
+        if (hasCommission(commission)) {
+          for (const execution of parsed.executions) {
+            execution.commission =
+              execution.quantity * commission.perShare +
+              commission.perOrder;
+          }
+
+          commissionNotes.push(
+            `Commission from Settings applied: ${describeCommission(
+              commission
+            )}. Change it in Settings > Commissions & Fees.`
+          );
+        } else {
+          commissionNotes.push(
+            "No commission applied ($0 in Settings > Commissions & Fees). Regulatory fees on sells and short-borrow fees are not included."
+          );
+        }
+      }
+    }
+
+    const built = buildTrades(parsed.executions);
+
+    setExecutionCount(parsed.executions.length);
+    setSkippedRows(parsed.skippedRows);
+
+    setWarnings([
+      ...commissionNotes,
+      ...parsed.warnings,
+      ...built.warnings,
+    ]);
+
+    setPreviewTrades(built.trades);
+
+    setPreviewReady(true);
+
+    if (!built.trades.length) {
+      setMessage(
+        "No valid trades could be built from these executions."
+      );
+    } else {
+      setMessage(
+        "Preview generated. No trades have been saved."
+      );
+    }
   }
 
   async function handleFile(file: File) {
@@ -985,65 +1100,102 @@ export default function CSVImport() {
         tradingDate
       );
 
-      // Files without their own commission (DAS exports) use the rate
-      // saved in Settings > Commissions & Fees.
-      const fileHasCosts = parsed.executions.some(
-        (execution) =>
-          execution.commission !== 0 || execution.fees !== 0
-      );
-
-      const commissionNotes: string[] = [];
-
-      if (!fileHasCosts && parsed.executions.length > 0) {
-        if (hasCommission(commission)) {
-          for (const execution of parsed.executions) {
-            execution.commission =
-              execution.quantity * commission.perShare +
-              commission.perOrder;
-          }
-
-          commissionNotes.push(
-            `Commission from Settings applied: ${describeCommission(
-              commission
-            )}. Change it in Settings > Commissions & Fees.`
-          );
-        } else {
-          commissionNotes.push(
-            "No commission applied ($0 in Settings > Commissions & Fees). Regulatory fees on sells and short-borrow fees are not included."
-          );
-        }
-      }
-
-      const built = buildTrades(parsed.executions);
-
-      setExecutionCount(parsed.executions.length);
-      setSkippedRows(parsed.skippedRows);
-
-      setWarnings([
-        ...commissionNotes,
-        ...parsed.warnings,
-        ...built.warnings,
-      ]);
-
-      setPreviewTrades(built.trades);
-
-      setPreviewReady(true);
-
-      if (!built.trades.length) {
-        setMessage(
-          "No valid trades could be built from this file."
-        );
-      } else {
-        setMessage(
-          "Preview generated. No trades have been saved."
-        );
-      }
+      showPreview(parsed, false);
     } catch (error) {
       console.error("CSV parsing failed:", error);
 
       setMessage(
         "Unable to read this CSV file. No trades were saved."
       );
+    }
+  }
+
+  async function handleSchwabImport() {
+    resetPreview();
+    setNeedsReconnect(false);
+
+    if (!validDate(tradingDate)) {
+      setMessage("Please select a valid trading date first.");
+      return;
+    }
+
+    setSchwabLoading(true);
+    setMessage("Reading your trades from Schwab...");
+
+    try {
+      const response = await fetch("/api/schwab/executions", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ date: tradingDate }),
+      });
+
+      const data = (await response.json().catch(() => ({}))) as {
+        executions?: {
+          activityId: string;
+          orderId: string;
+          date: string;
+          symbol: string;
+          side: Side;
+          quantity: number;
+          price: number;
+          account: string;
+          commission: number;
+          fees: number;
+        }[];
+        skipped?: number;
+        error?: string;
+        reconnect?: boolean;
+      };
+
+      if (!response.ok || !data.executions) {
+        setNeedsReconnect(Boolean(data.reconnect));
+        setMessage(data.error || "Could not read trades from Schwab.");
+        return;
+      }
+
+      const executions: Execution[] = data.executions.map(
+        (item, index) => ({
+          id: stableHash(`schwab|${item.activityId}`),
+          date: item.date,
+          symbol: item.symbol,
+          side: item.side,
+          quantity: item.quantity,
+          price: item.price,
+          broker: "Schwab",
+          account: item.account,
+          route: "",
+          commission: item.commission,
+          fees: item.fees,
+          orderId: item.orderId,
+          originalIndex: index,
+        })
+      );
+
+      const warnings: string[] = [];
+
+      if (data.skipped) {
+        warnings.push(
+          `${data.skipped} Schwab transaction(s) were skipped (options or other non-stock trades are not imported yet).`
+        );
+      }
+
+      if (!executions.length) {
+        setMessage(
+          `Schwab shows no stock trades on ${tradingDate}.`
+        );
+        return;
+      }
+
+      setFileName(`Schwab — ${tradingDate}`);
+      showPreview(
+        { executions, warnings, skippedRows: 0 },
+        true
+      );
+    } catch (error) {
+      console.error("Schwab import failed:", error);
+      setMessage("Could not reach Schwab. Please try again.");
+    } finally {
+      setSchwabLoading(false);
     }
   }
 
@@ -1146,6 +1298,9 @@ export default function CSVImport() {
             <option value="Thinkorswim">
               Thinkorswim
             </option>
+            <option value="Schwab">
+              Schwab (automatic)
+            </option>
           </select>
         </div>
 
@@ -1178,34 +1333,84 @@ export default function CSVImport() {
           </p>
         </div>
 
-        <div>
-          <label
-            htmlFor="csv-file"
-            className="block text-sm text-slate-400"
-          >
-            Select Broker CSV File
-          </label>
+        {brokerType === "Schwab" ? (
+          <div className="rounded-lg border border-slate-700 bg-slate-900 p-4">
+            {!schwabStatus ? (
+              <p className="text-sm text-slate-400">
+                Checking Schwab connection...
+              </p>
+            ) : !schwabStatus.configured ||
+              !schwabStatus.allowed ? (
+              <p className="text-sm text-slate-400">
+                Schwab is not set up for this account yet.
+                See Settings &gt; Schwab Connection.
+              </p>
+            ) : !schwabStatus.connected || needsReconnect ? (
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <p className="text-sm text-amber-200">
+                  {schwabStatus.expired || needsReconnect
+                    ? "Your weekly Schwab sign-in has expired."
+                    : "Schwab is not connected yet."}
+                </p>
+                <a
+                  href="/api/schwab/connect"
+                  className="rounded-lg bg-amber-400 px-4 py-2 font-semibold text-slate-950 hover:bg-amber-300"
+                >
+                  {schwabStatus.expired || needsReconnect
+                    ? "Reconnect Schwab"
+                    : "Connect Schwab"}
+                </a>
+              </div>
+            ) : (
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <p className="text-sm text-slate-400">
+                  Reads your stock trades for the trading
+                  date above, with Schwab&apos;s exact fees.
+                  You review them before anything is saved.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => void handleSchwabImport()}
+                  disabled={schwabLoading}
+                  className="rounded-lg bg-emerald-600 px-5 py-3 font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
+                >
+                  {schwabLoading
+                    ? "Reading Schwab..."
+                    : "Import from Schwab"}
+                </button>
+              </div>
+            )}
+          </div>
+        ) : (
+          <div>
+            <label
+              htmlFor="csv-file"
+              className="block text-sm text-slate-400"
+            >
+              Select Broker CSV File
+            </label>
 
-          <input
-            id="csv-file"
-            type="file"
-            accept=".csv,.txt"
-            onChange={(event) => {
-              const file = event.target.files?.[0];
+            <input
+              id="csv-file"
+              type="file"
+              accept=".csv,.txt"
+              onChange={(event) => {
+                const file = event.target.files?.[0];
 
-              if (file) {
-                void handleFile(file);
-              }
+                if (file) {
+                  void handleFile(file);
+                }
 
-              event.target.value = "";
-            }}
-            className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-900 p-3 text-white"
-          />
-        </div>
+                event.target.value = "";
+              }}
+              className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-900 p-3 text-white"
+            />
+          </div>
+        )}
 
         {fileName && (
           <p className="text-sm text-slate-400">
-            Selected file: {fileName}
+            Source: {fileName}
           </p>
         )}
 
@@ -1259,6 +1464,15 @@ export default function CSVImport() {
                 value={`$${money(totalPnL)}`}
               />
             </div>
+
+            {duplicateAnalysis.crossSourceCount > 0 && (
+              <div className="rounded-lg border border-sky-500/30 bg-sky-500/10 p-3 text-sm text-sky-200">
+                {duplicateAnalysis.crossSourceCount} trade(s)
+                were already imported from another source
+                (for example a DAS file) and will be skipped,
+                so nothing is counted twice.
+              </div>
+            )}
 
             {warnings.length > 0 && (
               <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 p-4 text-sm text-amber-300">

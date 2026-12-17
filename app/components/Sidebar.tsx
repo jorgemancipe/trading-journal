@@ -6,6 +6,7 @@ import { useEffect, useState } from "react";
 
 import { createClient } from "../../lib/supabase/client";
 import SignOutButton from "./SignOutButton";
+import SchwabReminder from "./SchwabReminder";
 const TEST_SUPABASE_HOST =
   "jtzpalufdlhiqrwqzruj.supabase.co";
 
@@ -237,6 +238,8 @@ export default function Sidebar() {
           )
         )}
       </nav>
+
+      <SchwabReminder />
 
       <div className="mt-auto space-y-3 border-t border-slate-800 p-4">
         <div className="rounded-xl border border-emerald-500/20 bg-emerald-500/5 p-4">

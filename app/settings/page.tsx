@@ -5,6 +5,7 @@ import { createClient } from "../../lib/supabase/client";
 import BackupPanel from "./BackupPanel";
 import RestorePanel from "./RestorePanel";
 import CommissionPanel from "./CommissionPanel";
+import SchwabPanel from "./SchwabPanel";
 
 type RiskSettings = {
   startingBalance: number;
@@ -347,6 +348,8 @@ export default function SettingsPage() {
             <StatusCard label="IBKR" value="CSV Import" />
           </div>
         </section>
+
+        <SchwabPanel />
 
         <CommissionPanel />
 
