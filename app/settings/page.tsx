@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { createClient } from "../../lib/supabase/client";
 import BackupPanel from "./BackupPanel";
 import RestorePanel from "./RestorePanel";
+import CommissionPanel from "./CommissionPanel";
 
 type RiskSettings = {
   startingBalance: number;
@@ -346,6 +347,8 @@ export default function SettingsPage() {
             <StatusCard label="IBKR" value="CSV Import" />
           </div>
         </section>
+
+        <CommissionPanel />
 
         <BackupPanel />
 

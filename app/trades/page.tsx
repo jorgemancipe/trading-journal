@@ -2,7 +2,6 @@
 
 import CSVImport from "./CSVImport";
 import TradesClient from "./TradesClient";
-import RiskPanel from "./RiskPanel";
 import Dashboard from "./Dashboard";
 import DailyScoreChart from "./DailyScoreChart";
 import CalendarHeatmap from "./CalendarHeatmap";
@@ -13,6 +12,11 @@ import EquityChart from "./EquityChart";
 import MonthlyAnalysis from "./MonthlyAnalysis";
 import Header from "../components/Header";
 import CollapsibleSection from "../components/CollapsibleSection";
+import dynamic from "next/dynamic";
+
+// RiskPanel reads the user's saved risk limits from the browser, so it is
+// rendered in the browser only (avoids a server/browser mismatch).
+const RiskPanel = dynamic(() => import("./RiskPanel"), { ssr: false });
 export default function TradesPage() {
   return (
     <div className="min-h-screen bg-slate-950 text-white p-6 space-y-6">

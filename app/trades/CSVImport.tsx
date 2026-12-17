@@ -1,10 +1,17 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   useTrades,
   type Trade,
 } from "../context/TradesContext";
+import {
+  DEFAULT_COMMISSION,
+  describeCommission,
+  hasCommission,
+  loadCommissionSettings,
+  type CommissionSettings,
+} from "../../lib/commissionSettings";
 
 type BrokerType = "DAS" | "IBKR" | "Thinkorswim";
 type Side = "Buy" | "Sell";
@@ -598,12 +605,6 @@ function parseExecutions(
     );
   }
 
-  if (broker === "DAS") {
-    warnings.push(
-      "DAS Trade Log does not include commission or fee amounts in this format. Net P&L excludes any unreported expenses."
-    );
-  }
-
   return {
     executions,
     warnings,
@@ -854,6 +855,25 @@ function buildTrades(
 export default function CSVImport() {
   const { trades, addTrades, storageLoaded, syncing } = useTrades();
 
+  const [commission, setCommission] =
+    useState<CommissionSettings>(DEFAULT_COMMISSION);
+
+  useEffect(() => {
+    let cancelled = false;
+
+    loadCommissionSettings()
+      .then((settings) => {
+        if (!cancelled) setCommission(settings);
+      })
+      .catch(() => {
+        // Keep $0 if settings can't be read; the preview says so.
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
   const [brokerType, setBrokerType] =
     useState<BrokerType>("DAS");
 
@@ -965,12 +985,42 @@ export default function CSVImport() {
         tradingDate
       );
 
+      // Files without their own commission (DAS exports) use the rate
+      // saved in Settings > Commissions & Fees.
+      const fileHasCosts = parsed.executions.some(
+        (execution) =>
+          execution.commission !== 0 || execution.fees !== 0
+      );
+
+      const commissionNotes: string[] = [];
+
+      if (!fileHasCosts && parsed.executions.length > 0) {
+        if (hasCommission(commission)) {
+          for (const execution of parsed.executions) {
+            execution.commission =
+              execution.quantity * commission.perShare +
+              commission.perOrder;
+          }
+
+          commissionNotes.push(
+            `Commission from Settings applied: ${describeCommission(
+              commission
+            )}. Change it in Settings > Commissions & Fees.`
+          );
+        } else {
+          commissionNotes.push(
+            "No commission applied ($0 in Settings > Commissions & Fees). Regulatory fees on sells and short-borrow fees are not included."
+          );
+        }
+      }
+
       const built = buildTrades(parsed.executions);
 
       setExecutionCount(parsed.executions.length);
       setSkippedRows(parsed.skippedRows);
 
       setWarnings([
+        ...commissionNotes,
         ...parsed.warnings,
         ...built.warnings,
       ]);
