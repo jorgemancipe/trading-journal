@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { createClient } from "../../lib/supabase/client";
 import BackupPanel from "./BackupPanel";
+import RestorePanel from "./RestorePanel";
 
 type RiskSettings = {
   startingBalance: number;
@@ -347,6 +348,8 @@ export default function SettingsPage() {
         </section>
 
         <BackupPanel />
+
+        <RestorePanel />
 
         <section className="rounded-2xl border border-slate-800 bg-slate-900 p-6">
           <h2 className="text-xl font-semibold">Data Storage</h2>
