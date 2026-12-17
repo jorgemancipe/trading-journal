@@ -59,6 +59,10 @@ async function fetchAllRows(
   }
 }
 
+function plural(count: number, one: string, many: string) {
+  return `${count} ${count === 1 ? one : many}`;
+}
+
 function localDateStamp(date: Date) {
   const pad = (value: number) => String(value).padStart(2, "0");
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(
@@ -128,7 +132,15 @@ export default function BackupPanel() {
       });
 
       setStatus(
-        `Backup downloaded: ${counts.trades} trades, ${counts.journal_entries} journal entries, ${counts.playbooks} playbooks, ${counts.user_settings} settings record.`
+        `Backup downloaded: ${plural(counts.trades, "trade", "trades")}, ${plural(
+          counts.journal_entries,
+          "journal entry",
+          "journal entries"
+        )}, ${plural(counts.playbooks, "playbook", "playbooks")}, ${plural(
+          counts.user_settings,
+          "settings record",
+          "settings records"
+        )}.`
       );
     } catch (backupError) {
       setStatus("");
