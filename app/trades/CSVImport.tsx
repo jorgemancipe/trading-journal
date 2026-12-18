@@ -32,6 +32,12 @@ type Execution = {
   fees: number;
   orderId: string;
   originalIndex: number;
+  // Contract size: 1 for stocks, usually 100 for options.
+  multiplier?: number;
+  // From brokers that report it (Schwab): whether this execution opened
+  // or closed a position. Prevents a lone closing order from being read
+  // as a brand-new position.
+  positionEffect?: "OPENING" | "CLOSING" | "";
 };
 
 type BuiltTrade = Trade & {
@@ -73,6 +79,7 @@ type Position = {
   exitDate: string;
   route: string;
   executionIds: string[];
+  multiplier: number;
 };
 
 function numberValue(value: unknown): number {
@@ -431,6 +438,13 @@ function dasDateTime(
   return localDateTime(tradingDate, time);
 }
 
+/** YYYY-MM-DD shifted by a number of days. */
+function shiftDate(date: string, days: number): string {
+  const value = new Date(`${date}T12:00:00Z`);
+  value.setUTCDate(value.getUTCDate() + days);
+  return value.toISOString().slice(0, 10);
+}
+
 /**
  * Looser match used only against trades from a DIFFERENT source (e.g. the
  * same trade imported once from a DAS file and once from Schwab). Account
@@ -655,17 +669,26 @@ function createPosition(
     exitDate: "",
     route: execution.route,
     executionIds: [execution.id],
+    multiplier:
+      execution.multiplier && execution.multiplier > 0
+        ? execution.multiplier
+        : 1,
   };
 }
 
 function buildTrades(
-  executions: Execution[]
+  executions: Execution[],
+  options: { multiDay?: boolean } = {}
 ): {
   trades: BuiltTrade[];
   warnings: string[];
 } {
   const trades: BuiltTrade[] = [];
   const warnings: string[] = [];
+
+  // Contracts/symbols where a closing execution had no opening in range:
+  // their trades would be incomplete, so they are held back.
+  const incomplete = new Set<string>();
 
   const sorted = [...executions].sort((a, b) => {
     const time = a.date.localeCompare(b.date);
@@ -678,11 +701,13 @@ function buildTrades(
   const groups = new Map<string, Execution[]>();
 
   for (const execution of sorted) {
+    // Day-by-day for file imports; across the whole range for broker
+    // imports, so positions held overnight are matched correctly.
     const key = [
       execution.broker,
       execution.account,
       execution.symbol,
-      execution.date.slice(0, 10),
+      options.multiDay ? "" : execution.date.slice(0, 10),
     ].join("|");
 
     const group = groups.get(key) || [];
@@ -757,7 +782,9 @@ function buildTrades(
 
       if (open) {
         warnings.push(
-          `${p.symbol}: ${p.direction} position remains open with ${p.quantity} share(s).`
+          `${p.symbol}: ${p.direction} position remains open with ${p.quantity} ${
+            p.multiplier > 1 ? "contract(s)" : "share(s)"
+          }.`
         );
       }
 
@@ -772,6 +799,19 @@ function buildTrades(
 
       while (remaining > 0) {
         if (!position) {
+          if (execution.positionEffect === "CLOSING") {
+            incomplete.add(
+              `${execution.broker}|${execution.account}|${execution.symbol}`
+            );
+            warnings.push(
+              `${execution.symbol}: a closing ${execution.side.toLowerCase()} on ${execution.date.slice(
+                0,
+                10
+              )} was skipped because its opening is older than the selected dates. Choose a longer look-back to import it.`
+            );
+            break;
+          }
+
           const direction: Direction =
             signed > 0 ? "Long" : "Short";
 
@@ -833,7 +873,9 @@ function buildTrades(
             : position.averageEntry - execution.price;
 
         position.grossProfit +=
-          pnlPerShare * closingQuantity;
+          pnlPerShare *
+          closingQuantity *
+          position.multiplier;
 
         position.exitValue +=
           execution.price * closingQuantity;
@@ -864,6 +906,28 @@ function buildTrades(
     }
   }
 
+  if (incomplete.size) {
+    const held = trades.filter((trade) =>
+      incomplete.has(`${trade.broker}|${trade.account}|${trade.symbol}`)
+    );
+
+    if (held.length) {
+      warnings.push(
+        `${held.length} trade(s) held back because part of the position was opened before the selected dates: ${[
+          ...new Set(held.map((trade) => trade.symbol)),
+        ].join(", ")}. Choose a longer look-back to import them correctly.`
+      );
+    }
+
+    return {
+      trades: trades.filter(
+        (trade) =>
+          !incomplete.has(`${trade.broker}|${trade.account}|${trade.symbol}`)
+      ),
+      warnings,
+    };
+  }
+
   return {
     trades,
     warnings,
@@ -879,6 +943,8 @@ export default function CSVImport() {
   const { status: schwabStatus } = useSchwabStatus();
   const [schwabLoading, setSchwabLoading] = useState(false);
   const [needsReconnect, setNeedsReconnect] = useState(false);
+  // Schwab imports a date range so positions held overnight are matched.
+  const [schwabLookbackDays, setSchwabLookbackDays] = useState(30);
 
   useEffect(() => {
     let cancelled = false;
@@ -1018,6 +1084,9 @@ export default function CSVImport() {
     parsed: ParseResult,
     brokerCosts: boolean
   ) {
+    // Broker imports (Schwab) cover a date range: match positions across
+    // days and save only finished trades.
+    const multiDay = brokerCosts;
     const commissionNotes: string[] = [];
 
     if (brokerCosts) {
@@ -1053,24 +1122,47 @@ export default function CSVImport() {
       }
     }
 
-    const built = buildTrades(parsed.executions);
+    const built = buildTrades(parsed.executions, { multiDay });
+
+    let builtTrades = built.trades;
+    let builtWarnings = built.warnings;
+    const openNotes: string[] = [];
+
+    if (multiDay) {
+      const stillOpen = builtTrades.filter((trade) => trade.open);
+      builtTrades = builtTrades.filter((trade) => !trade.open);
+      builtWarnings = builtWarnings.filter(
+        (warning) => !warning.includes("position remains open")
+      );
+
+      if (stillOpen.length) {
+        openNotes.push(
+          `${stillOpen.length} position(s) still open and not imported yet: ${stillOpen
+            .map((trade) => `${trade.symbol} (${trade.direction})`)
+            .join(", ")}. They will be imported once they are closed.`
+        );
+      }
+    }
 
     setExecutionCount(parsed.executions.length);
     setSkippedRows(parsed.skippedRows);
 
     setWarnings([
       ...commissionNotes,
+      ...openNotes,
       ...parsed.warnings,
-      ...built.warnings,
+      ...builtWarnings,
     ]);
 
-    setPreviewTrades(built.trades);
+    setPreviewTrades(builtTrades);
 
     setPreviewReady(true);
 
-    if (!built.trades.length) {
+    if (!builtTrades.length) {
       setMessage(
-        "No valid trades could be built from these executions."
+        multiDay
+          ? "No finished trades to import in this date range."
+          : "No valid trades could be built from these executions."
       );
     } else {
       setMessage(
@@ -1119,14 +1211,18 @@ export default function CSVImport() {
       return;
     }
 
+    const fromDate = shiftDate(tradingDate, -schwabLookbackDays);
+
     setSchwabLoading(true);
-    setMessage("Reading your trades from Schwab...");
+    setMessage(
+      `Reading your Schwab trades from ${fromDate} to ${tradingDate}...`
+    );
 
     try {
       const response = await fetch("/api/schwab/executions", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ date: tradingDate }),
+        body: JSON.stringify({ from: fromDate, to: tradingDate }),
       });
 
       const data = (await response.json().catch(() => ({}))) as {
@@ -1135,12 +1231,16 @@ export default function CSVImport() {
           orderId: string;
           date: string;
           symbol: string;
+          assetType: "STOCK" | "OPTION";
           side: Side;
           quantity: number;
           price: number;
+          multiplier: number;
+          positionEffect: "OPENING" | "CLOSING" | "";
           account: string;
           commission: number;
           fees: number;
+          event: "TRADE" | "EXPIRATION" | "ASSIGNMENT";
         }[];
         skipped?: number;
         error?: string;
@@ -1168,6 +1268,8 @@ export default function CSVImport() {
           fees: item.fees,
           orderId: item.orderId,
           originalIndex: index,
+          multiplier: item.multiplier || 1,
+          positionEffect: item.positionEffect,
         })
       );
 
@@ -1175,18 +1277,30 @@ export default function CSVImport() {
 
       if (data.skipped) {
         warnings.push(
-          `${data.skipped} Schwab transaction(s) were skipped (options or other non-stock trades are not imported yet).`
+          `${data.skipped} Schwab item(s) were skipped (futures, bonds, funds or other non-stock, non-option assets).`
         );
+      }
+
+      for (const item of data.executions) {
+        if (item.event === "EXPIRATION") {
+          warnings.push(
+            `${item.symbol}: expired on ${item.date.slice(0, 10)} (closed at $0).`
+          );
+        } else if (item.event === "ASSIGNMENT" && item.assetType === "OPTION") {
+          warnings.push(
+            `${item.symbol}: assigned/exercised on ${item.date.slice(0, 10)}. The option is closed at $0 and the stock delivery is recorded separately; check these trades.`
+          );
+        }
       }
 
       if (!executions.length) {
         setMessage(
-          `Schwab shows no stock trades on ${tradingDate}.`
+          `Schwab shows no stock or option trades from ${fromDate} to ${tradingDate}.`
         );
         return;
       }
 
-      setFileName(`Schwab — ${tradingDate}`);
+      setFileName(`Schwab — ${fromDate} to ${tradingDate}`);
       showPreview(
         { executions, warnings, skippedRows: 0 },
         true
@@ -1363,11 +1477,32 @@ export default function CSVImport() {
               </div>
             ) : (
               <div className="flex flex-wrap items-center justify-between gap-3">
-                <p className="text-sm text-slate-400">
-                  Reads your stock trades for the trading
-                  date above, with Schwab&apos;s exact fees.
-                  You review them before anything is saved.
-                </p>
+                <div className="text-sm text-slate-400">
+                  <p>
+                    Reads your stock and option trades, with
+                    Schwab&apos;s exact fees, up to the trading
+                    date above. Positions held overnight are
+                    matched; only finished trades are imported.
+                  </p>
+                  <label className="mt-2 flex items-center gap-2">
+                    <span>Look back</span>
+                    <select
+                      id="schwab-lookback"
+                      value={schwabLookbackDays}
+                      onChange={(event) =>
+                        setSchwabLookbackDays(
+                          Number(event.target.value)
+                        )
+                      }
+                      className="rounded-md border border-slate-700 bg-slate-950 p-1.5 text-white"
+                    >
+                      <option value={7}>7 days</option>
+                      <option value={30}>30 days</option>
+                      <option value={90}>90 days</option>
+                      <option value={365}>1 year</option>
+                    </select>
+                  </label>
+                </div>
                 <button
                   type="button"
                   onClick={() => void handleSchwabImport()}

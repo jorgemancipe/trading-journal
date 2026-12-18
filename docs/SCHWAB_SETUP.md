@@ -48,7 +48,17 @@ Then **Deployments → ⋯ on the latest → Redeploy** so the variables take ef
 - **Settings → Schwab Connection → Connect Schwab** → sign in on Schwab's site
   and pick your account(s).
 - **Trades → Trade Import Tools → Broker Source: Schwab (automatic)** → pick
-  the date → **Import from Schwab** → review → **Append New Trades**.
+  the date and a **Look back** (7 days to 1 year) → **Import from Schwab** →
+  review → **Append New Trades**.
+- Stocks **and options** are imported. Option P&L uses the contract multiplier
+  (usually ×100) and Schwab's per-contract fees. Option names look like
+  `SPY 12/18/26 600C`.
+- Positions held overnight or for several days are matched across the
+  look-back range. **Only finished trades are imported**; positions still open
+  are listed and imported automatically once closed.
+- Expired options close at $0. Assignments/exercises close the option at $0
+  and record the stock delivery separately (flagged for review).
+- Spreads: each leg is its own trade with its own P&L, so totals are correct.
 - Schwab requires signing in again every 7 days. The sidebar shows a reminder
   in the last 24 hours, and **Reconnect Schwab** takes one click.
 
@@ -62,4 +72,5 @@ Then **Deployments → ⋯ on the latest → Redeploy** so the variables take ef
 - Imports are read-only and go through the same preview and duplicate checks
   as file imports. A trade already imported from a DAS file is skipped when
   it shows up again from Schwab.
-- Only stock/ETF trades are imported for now; options are listed as skipped.
+- If part of a position was opened before the look-back window, that contract
+  is held back (never saved half-built); choose a longer look-back.
