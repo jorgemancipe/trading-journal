@@ -9,7 +9,7 @@ import {
 } from "../../lib/commissionSettings";
 
 export default function CommissionPanel() {
-  const [form, setForm] = useState({ perShare: "0", perOrder: "0" });
+  const [form, setForm] = useState({ perShare: "0", perContract: "0", perOrder: "0" });
   const [loaded, setLoaded] = useState(false);
   const [saving, setSaving] = useState(false);
   const [status, setStatus] = useState("");
@@ -23,6 +23,7 @@ export default function CommissionPanel() {
         if (cancelled) return;
         setForm({
           perShare: String(settings.perShare),
+          perContract: String(settings.perContract),
           perOrder: String(settings.perOrder),
         });
       })
@@ -54,6 +55,7 @@ export default function CommissionPanel() {
       await saveCommissionSettings(settings);
       setForm({
         perShare: String(settings.perShare),
+        perContract: String(settings.perContract),
         perOrder: String(settings.perOrder),
       });
       setStatus("Commission settings saved.");
@@ -66,14 +68,15 @@ export default function CommissionPanel() {
 
   function handleSave() {
     const perShare = parse(form.perShare);
+    const perContract = parse(form.perContract);
     const perOrder = parse(form.perOrder);
 
-    if (perShare === null || perOrder === null) {
+    if (perShare === null || perContract === null || perOrder === null) {
       setError("Enter amounts of 0 or more, for example 0.005.");
       return;
     }
 
-    void save({ perShare, perOrder });
+    void save({ perShare, perContract, perOrder });
   }
 
   return (
@@ -82,18 +85,26 @@ export default function CommissionPanel() {
       <p className="mt-1 text-sm text-slate-400">
         Used when an imported file has no commission of its own (DAS exports
         don&apos;t). Leave both at $0 if your broker charges no commission,
-        such as Schwab online stock trades. Changes apply to future imports
+        such as Schwab online stock trades (Schwab charges $0.65 per option contract). Changes apply to future imports
         only; trades already saved are not changed.
       </p>
 
-      <div className="mt-5 grid grid-cols-1 gap-4 md:grid-cols-2">
+      <div className="mt-5 grid grid-cols-1 gap-4 md:grid-cols-3">
         <Field
           id="commission-per-share"
-          label="Commission per share ($)"
+          label="Stocks: per share ($)"
           hint="Example: 0.005 means half a cent per share."
           value={form.perShare}
           disabled={!loaded || saving}
           onChange={(value) => setForm((f) => ({ ...f, perShare: value }))}
+        />
+        <Field
+          id="commission-per-contract"
+          label="Options: per contract ($)"
+          hint="Example: 0.65 is Schwab's standard option fee."
+          value={form.perContract}
+          disabled={!loaded || saving}
+          onChange={(value) => setForm((f) => ({ ...f, perContract: value }))}
         />
         <Field
           id="commission-per-order"

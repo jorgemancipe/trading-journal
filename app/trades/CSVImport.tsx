@@ -130,9 +130,14 @@ function getValue(
 }
 
 function normalizeSide(value: unknown): Side | null {
-  const side = String(value ?? "")
+  const full = String(value ?? "")
     .trim()
     .toUpperCase();
+
+  // DAS option rows read "B Open", "S Open", "B Close", "S Close".
+  const side = /^(B|S|SS)\s+(OPEN|CLOSE)$/.test(full)
+    ? full.split(/\s+/)[0]
+    : full;
 
   if (
     side === "B" ||
@@ -154,6 +159,54 @@ function normalizeSide(value: unknown): Side | null {
   }
 
   return null;
+}
+
+/** "OPENING"/"CLOSING" from sides like "B Open" or "Sell to Close". */
+function sideEffect(value: unknown): "OPENING" | "CLOSING" | "" {
+  const side = String(value ?? "").toUpperCase();
+  if (/\bCLOSE\b/.test(side)) return "CLOSING";
+  if (/\bOPEN\b/.test(side)) return "OPENING";
+  return "";
+}
+
+/**
+ * DAS option symbols: +ROOT ^|* YEAR MONTH DAY STRIKE, e.g. +AMD^H1F530.
+ * '^' = call, '*' = put. Year: 0-9 = 2010-2019, A = 2020, B = 2021, ...
+ * Month: 1-9, A-C (Oct-Dec). Day: 1-9, A = 10 ... V = 31.
+ * Returns the same readable name the Schwab import uses
+ * ("AMD 01/15/27 530C"), or null if the symbol is not a DAS option.
+ */
+function decodeDasOption(symbol: string): string | null {
+  const match = symbol
+    .trim()
+    .toUpperCase()
+    .match(
+      /^\+([A-Z0-9.]+)([\^*])([0-9A-Z])([0-9A-C])([0-9A-V])(\d+(?:\.\d+)?)$/
+    );
+
+  if (!match) return null;
+
+  const [, root, kind, y, m, d, strikeText] = match;
+  const code = (char: string) =>
+    /\d/.test(char) ? Number(char) : char.charCodeAt(0) - 55; // A = 10
+
+  const year = 2010 + code(y);
+  const month = code(m);
+  const day = code(d);
+
+  if (month < 1 || month > 12 || day < 1 || day > 31) return null;
+
+  const pad = (value: number) => String(value).padStart(2, "0");
+  const strike = Number(Number(strikeText).toFixed(3)).toString();
+
+  return `${root} ${pad(month)}/${pad(day)}/${String(year).slice(2)} ${strike}${
+    kind === "^" ? "C" : "P"
+  }`;
+}
+
+/** True for option names like "AMD 01/15/27 530C". */
+function isOptionName(symbol: string): boolean {
+  return /\s\d{2}\/\d{2}\/\d{2}\s[\d.]+[CP]$/.test(symbol);
 }
 
 function detectSeparator(text: string): string {
@@ -523,15 +576,15 @@ function parseExecutions(
       row[header] = values[column] || "";
     });
 
-    const side = normalizeSide(
-      getValue(row, [
-        "Side",
-        "Action",
-        "Buy/Sell",
-      ])
-    );
+    const rawSide = getValue(row, [
+      "Side",
+      "Action",
+      "Buy/Sell",
+    ]);
 
-    const symbol = getValue(row, [
+    const side = normalizeSide(rawSide);
+
+    let symbol = getValue(row, [
       "Symbol",
       "Symb",
       "Ticker",
@@ -556,6 +609,23 @@ function parseExecutions(
         "Execution Price",
       ])
     );
+
+    let multiplier = 1;
+
+    if (symbol.startsWith("+")) {
+      const optionName = decodeDasOption(symbol);
+
+      if (!optionName) {
+        warnings.push(
+          `Option symbol "${symbol}" could not be read and was skipped.`
+        );
+        skippedRows++;
+        return;
+      }
+
+      symbol = optionName;
+      multiplier = 100;
+    }
 
     if (
       !side ||
@@ -622,6 +692,8 @@ function parseExecutions(
       ),
       orderId,
       originalIndex: index,
+      multiplier,
+      positionEffect: sideEffect(rawSide),
     };
 
     execution.id = stableHash(
@@ -804,10 +876,12 @@ function buildTrades(
               `${execution.broker}|${execution.account}|${execution.symbol}`
             );
             warnings.push(
-              `${execution.symbol}: a closing ${execution.side.toLowerCase()} on ${execution.date.slice(
-                0,
-                10
-              )} was skipped because its opening is older than the selected dates. Choose a longer look-back to import it.`
+              options.multiDay
+                ? `${execution.symbol}: a closing ${execution.side.toLowerCase()} on ${execution.date.slice(
+                    0,
+                    10
+                  )} was skipped because its opening is older than the selected dates. Choose a longer look-back to import it.`
+                : `${execution.symbol}: a closing ${execution.side.toLowerCase()} was skipped because its opening is not in this file (DAS files contain one day). Import this position with Schwab (automatic), which matches positions across days.`
             );
             break;
           }
@@ -913,9 +987,13 @@ function buildTrades(
 
     if (held.length) {
       warnings.push(
-        `${held.length} trade(s) held back because part of the position was opened before the selected dates: ${[
-          ...new Set(held.map((trade) => trade.symbol)),
-        ].join(", ")}. Choose a longer look-back to import them correctly.`
+        `${held.length} trade(s) held back because part of the position was opened ${
+          options.multiDay ? "before the selected dates" : "on another day"
+        }: ${[...new Set(held.map((trade) => trade.symbol))].join(", ")}. ${
+          options.multiDay
+            ? "Choose a longer look-back to import them correctly."
+            : "Import them with Schwab (automatic), which matches positions across days."
+        }`
       );
     }
 
@@ -1104,8 +1182,12 @@ export default function CSVImport() {
       if (!fileHasCosts && parsed.executions.length > 0) {
         if (hasCommission(commission)) {
           for (const execution of parsed.executions) {
+            const isOption = (execution.multiplier || 1) > 1;
             execution.commission =
-              execution.quantity * commission.perShare +
+              execution.quantity *
+                (isOption
+                  ? commission.perContract
+                  : commission.perShare) +
               commission.perOrder;
           }
 
@@ -1127,6 +1209,31 @@ export default function CSVImport() {
     let builtTrades = built.trades;
     let builtWarnings = built.warnings;
     const openNotes: string[] = [];
+
+    if (!multiDay) {
+      // A file covers one day: an option position still open at the end
+      // of it cannot be completed from DAS files, so it is not saved.
+      const openOptions = builtTrades.filter(
+        (trade) => trade.open && isOptionName(String(trade.symbol))
+      );
+
+      if (openOptions.length) {
+        builtTrades = builtTrades.filter(
+          (trade) => !(trade.open && isOptionName(String(trade.symbol)))
+        );
+        builtWarnings = builtWarnings.filter(
+          (warning) =>
+            !openOptions.some((trade) =>
+              warning.startsWith(`${trade.symbol}: `)
+            )
+        );
+        openNotes.push(
+          `${openOptions.length} option position(s) still open at the end of this file and not imported: ${openOptions
+            .map((trade) => `${trade.symbol} (${trade.direction})`)
+            .join(", ")}. Once closed, import them with Schwab (automatic), which matches positions held overnight.`
+        );
+      }
+    }
 
     if (multiDay) {
       const stillOpen = builtTrades.filter((trade) => trade.open);

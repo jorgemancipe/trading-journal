@@ -7,12 +7,14 @@ import { createClient } from "./supabase/client";
  * and need no database change.
  */
 export type CommissionSettings = {
-  perShare: number; // $ per share, e.g. 0.005
+  perShare: number; // $ per share (stocks), e.g. 0.005
+  perContract: number; // $ per option contract, e.g. 0.65
   perOrder: number; // $ per execution/order, e.g. 1.00
 };
 
 export const DEFAULT_COMMISSION: CommissionSettings = {
   perShare: 0,
+  perContract: 0,
   perOrder: 0,
 };
 
@@ -25,7 +27,11 @@ function clean(value: unknown): number {
 
 export function normalizeCommission(value: unknown): CommissionSettings {
   const raw = (value ?? {}) as Partial<CommissionSettings>;
-  return { perShare: clean(raw.perShare), perOrder: clean(raw.perOrder) };
+  return {
+    perShare: clean(raw.perShare),
+    perContract: clean(raw.perContract),
+    perOrder: clean(raw.perOrder),
+  };
 }
 
 export async function loadCommissionSettings(): Promise<CommissionSettings> {
@@ -51,12 +57,15 @@ export async function saveCommissionSettings(
 }
 
 export function hasCommission(settings: CommissionSettings): boolean {
-  return settings.perShare > 0 || settings.perOrder > 0;
+  return (
+    settings.perShare > 0 || settings.perContract > 0 || settings.perOrder > 0
+  );
 }
 
 export function describeCommission(settings: CommissionSettings): string {
   const parts: string[] = [];
   if (settings.perShare > 0) parts.push(`$${settings.perShare} per share`);
+  if (settings.perContract > 0) parts.push(`$${settings.perContract} per option contract`);
   if (settings.perOrder > 0) parts.push(`$${settings.perOrder} per order`);
   return parts.length ? parts.join(" + ") : "$0";
 }
