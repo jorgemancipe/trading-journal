@@ -54,6 +54,7 @@ const TRADE_COLUMNS = [
   "notes",
   "screenshot_url",
   "is_open",
+  "exit_date",
 ] as const;
 
 const JOURNAL_COLUMNS = [
@@ -202,7 +203,18 @@ async function insertInChunks(
 ) {
   for (let start = 0; start < rows.length; start += INSERT_CHUNK) {
     const chunk = rows.slice(start, start + INSERT_CHUNK);
-    const { error } = await supabase.from(table).insert(chunk);
+    let { error } = await supabase.from(table).insert(chunk);
+
+    // Database without the optional exit_date column: save without it.
+    if (error?.message?.includes("exit_date")) {
+      ({ error } = await supabase.from(table).insert(
+        chunk.map((row) => {
+          const copy = { ...row };
+          delete copy.exit_date;
+          return copy;
+        })
+      ));
+    }
 
     if (error) {
       throw new Error(`${table}: ${error.message}`);

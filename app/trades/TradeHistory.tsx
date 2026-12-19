@@ -2,6 +2,7 @@
 
 import { useMemo, useState } from "react";
 import { useTrades, type Trade } from "../context/TradesContext";
+import TradeChartModal from "../components/TradeChartModal";
 
 type SortField =
   | "date"
@@ -238,6 +239,7 @@ export default function TradeHistory() {
     useState<DatePreset>("ALL");
 
   const [fromDate, setFromDate] = useState("");
+  const [chartTrade, setChartTrade] = useState<Trade | null>(null);
   const [toDate, setToDate] = useState("");
 
   const [sortField, setSortField] =
@@ -1039,7 +1041,14 @@ export default function TradeHistory() {
 
                   <td className="px-4 py-3">
                     <div className="font-bold text-white">
-                      {trade.symbol || "UNKNOWN"}
+                      <button
+                        type="button"
+                        onClick={() => setChartTrade(trade)}
+                        title="Open chart"
+                        className="hover:text-emerald-300 hover:underline"
+                      >
+                        {trade.symbol || "UNKNOWN"}
+                      </button>
 
                       {duplicate && (
                         <span
@@ -1119,6 +1128,11 @@ export default function TradeHistory() {
 
                   <td className="px-4 py-3 text-right">
                     <div className="flex justify-end gap-2">
+                      <button type="button"
+                        onClick={() => setChartTrade(trade)}
+                        className="rounded-lg border border-emerald-500/40 px-3 py-1.5 text-xs font-semibold text-emerald-300 hover:bg-emerald-500/10">
+                        Chart
+                      </button>
                       <button type="button" disabled={!canManageTrades || syncing || working}
                         onClick={() => startEditing(trade)}
                         className="rounded-lg border border-sky-500/40 px-3 py-1.5 text-xs font-semibold text-sky-300 disabled:cursor-not-allowed disabled:opacity-40">
@@ -1148,6 +1162,13 @@ export default function TradeHistory() {
           </tbody>
         </table>
       </div>
+
+      {chartTrade && (
+        <TradeChartModal
+          trade={chartTrade}
+          onClose={() => setChartTrade(null)}
+        />
+      )}
     </section>
   );
 }

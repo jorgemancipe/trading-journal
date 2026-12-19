@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { createClient } from "../../lib/supabase/client";
+import JournalTrades from "./JournalTrades";
 
 type JournalEntry = {
   id: string;
@@ -201,6 +202,8 @@ export default function JournalPage() {
             />
           </label>
         </div>
+
+        <JournalTrades date={journalDate} />
 
         {loading ? (
           <div className="rounded-xl border border-slate-800 bg-slate-900 p-4 text-sm text-slate-400">

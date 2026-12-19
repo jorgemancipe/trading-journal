@@ -60,6 +60,8 @@ export type Trade = {
   fees?: number;
   commission?: number;
   open?: boolean;
+  // Exit time (New York), saved for imported trades; used by trade charts.
+  exitDate?: string;
 };
 
 type CloudTradeRow = {
@@ -87,6 +89,8 @@ type CloudTradeRow = {
   notes: string | null;
   screenshot_url: string | null;
   is_open: boolean | null;
+  // Present once supabase/trades_exit_date.sql has been run.
+  exit_date?: string | null;
 };
 
 export type AddTradesResult = {
@@ -222,6 +226,7 @@ function cloudRowToTrade(
     notes: row.notes || undefined,
     screenshotUrl: row.screenshot_url || undefined,
     open: Boolean(row.is_open),
+    exitDate: row.exit_date || undefined,
   };
 }
 
@@ -279,7 +284,13 @@ function tradeToCloudRow(
     notes: trade.notes || null,
     screenshot_url: trade.screenshotUrl || null,
     is_open: Boolean(trade.open),
+    ...(trade.exitDate ? { exit_date: trade.exitDate } : {}),
   };
+}
+
+/** True when Supabase rejected a row because exit_date doesn't exist yet. */
+function missingExitDateColumn(error: { message?: string } | null) {
+  return Boolean(error?.message && error.message.includes("exit_date"));
 }
 
 /*
@@ -792,13 +803,27 @@ export function TradesProvider({
             )
         );
 
-        const {
+        let {
           data: inserted,
           error: insertError,
         } = await supabase
           .from("trades")
           .insert(rows)
           .select("*");
+
+        // Before supabase/trades_exit_date.sql is run, save without the
+        // exit time instead of failing.
+        if (missingExitDateColumn(insertError)) {
+          const withoutExit = rows.map(
+            // eslint-disable-next-line @typescript-eslint/no-unused-vars
+            ({ exit_date, ...rest }: Record<string, unknown>) => rest
+          );
+
+          ({ data: inserted, error: insertError } = await supabase
+            .from("trades")
+            .insert(withoutExit)
+            .select("*"));
+        }
 
         if (insertError) {
           throw insertError;
