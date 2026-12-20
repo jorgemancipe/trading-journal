@@ -135,6 +135,40 @@ export default function SchwabPanel() {
           </div>
         )}
       </div>
+
+      {status?.setup && !status.connected && (
+        <details
+          className="mt-4 rounded-xl border border-slate-800 bg-slate-950 p-4 text-sm"
+          open={status.setup.some((item) => !item.ok)}
+        >
+          <summary className="cursor-pointer font-semibold text-slate-200">
+            Setup check{" "}
+            {status.setup.every((item) => item.ok) ? (
+              <span className="text-emerald-300">— all settings look right</span>
+            ) : (
+              <span className="text-amber-300">— something needs fixing</span>
+            )}
+          </summary>
+          <ul className="mt-3 space-y-2">
+            {status.setup.map((item) => (
+              <li key={item.label} className="flex gap-2">
+                <span className={item.ok ? "text-emerald-300" : "text-amber-300"}>
+                  {item.ok ? "✓" : "✗"}
+                </span>
+                <span>
+                  <span className="font-semibold text-slate-200">{item.label}:</span>{" "}
+                  <span className="break-all text-slate-400">{item.detail}</span>
+                </span>
+              </li>
+            ))}
+          </ul>
+          <p className="mt-3 text-xs text-slate-500">
+            Compare the App Key&apos;s first and last 4 characters with the Client ID on
+            developer.schwab.com, and the Callback URL with the one listed on your Schwab app.
+            Secrets are never shown here.
+          </p>
+        </details>
+      )}
     </section>
   );
 }

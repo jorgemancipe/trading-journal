@@ -11,6 +11,7 @@ export type SchwabStatus = {
   expiresAt?: string;
   hoursLeft?: number;
   error?: string;
+  setup?: { label: string; ok: boolean; detail: string }[];
 };
 
 /** Reads /api/schwab/status (never contains tokens). */

@@ -1,6 +1,7 @@
 import "server-only";
 import { createClient } from "../supabase/server";
-import { decrypt, encrypt } from "./crypto";
+import { decrypt, encrypt, tokenKeyIsValid } from "./crypto";
+import { hadExtras, schwabEnv } from "./env";
 
 /**
  * Schwab Trader API (Individual) — server-side helpers.
@@ -18,7 +19,7 @@ import { decrypt, encrypt } from "./crypto";
 const REFRESH_LIFETIME_MS = 7 * 24 * 60 * 60 * 1000;
 
 export function apiBase(): string {
-  return (process.env.SCHWAB_API_BASE || "https://api.schwabapi.com").replace(
+  return (schwabEnv("SCHWAB_API_BASE") || "https://api.schwabapi.com").replace(
     /\/+$/,
     ""
   );
@@ -26,15 +27,15 @@ export function apiBase(): string {
 
 export function isConfigured(): boolean {
   return Boolean(
-    process.env.SCHWAB_APP_KEY &&
-      process.env.SCHWAB_APP_SECRET &&
-      process.env.SCHWAB_CALLBACK_URL &&
-      process.env.SCHWAB_TOKEN_KEY
+    schwabEnv("SCHWAB_APP_KEY") &&
+      schwabEnv("SCHWAB_APP_SECRET") &&
+      schwabEnv("SCHWAB_CALLBACK_URL") &&
+      schwabEnv("SCHWAB_TOKEN_KEY")
   );
 }
 
 export function isAllowed(email: string | null | undefined): boolean {
-  const list = (process.env.SCHWAB_ALLOWED_EMAILS || "")
+  const list = schwabEnv("SCHWAB_ALLOWED_EMAILS")
     .split(",")
     .map((item) => item.trim().toLowerCase())
     .filter(Boolean);
@@ -43,11 +44,66 @@ export function isAllowed(email: string | null | undefined): boolean {
   return Boolean(email && list.includes(email.trim().toLowerCase()));
 }
 
+export type SetupItem = { label: string; ok: boolean; detail: string };
+
+/**
+ * Checks the Schwab settings without revealing secrets. The App Key is shown
+ * only as its first and last 4 characters (it is already visible in the
+ * Schwab sign-in address); the secret and token key are never shown.
+ */
+export function setupCheck(siteOrigin: string): SetupItem[] {
+  const items: SetupItem[] = [];
+
+  const appKey = schwabEnv("SCHWAB_APP_KEY");
+  const keyShape = /^[A-Za-z0-9]+$/.test(appKey);
+  items.push({
+    label: "App Key",
+    ok: appKey.length >= 16 && keyShape,
+    detail: !appKey
+      ? "Missing."
+      : `${appKey.length} characters, ${appKey.slice(0, 4)}…${appKey.slice(-4)}` +
+        (keyShape ? "" : " — contains characters other than letters and numbers") +
+        (hadExtras("SCHWAB_APP_KEY") ? " (extra spaces or quotes were removed)" : ""),
+  });
+
+  const secret = schwabEnv("SCHWAB_APP_SECRET");
+  items.push({
+    label: "Secret",
+    ok: secret.length >= 8,
+    detail: !secret
+      ? "Missing."
+      : `${secret.length} characters` +
+        (/^[A-Za-z0-9]+$/.test(secret) ? "" : " — contains characters other than letters and numbers") +
+        (hadExtras("SCHWAB_APP_SECRET") ? " (extra spaces or quotes were removed)" : ""),
+  });
+
+  const callback = schwabEnv("SCHWAB_CALLBACK_URL");
+  const expected = `${siteOrigin}/api/schwab/callback`;
+  items.push({
+    label: "Callback URL",
+    ok: callback === expected,
+    detail: !callback
+      ? `Missing. It should be ${expected}`
+      : callback === expected
+        ? `${callback} (matches this site)` +
+          (hadExtras("SCHWAB_CALLBACK_URL") ? " (extra spaces or quotes were removed)" : "")
+        : `${callback} — this site expects ${expected}`,
+  });
+
+  items.push({
+    label: "Token key",
+    ok: tokenKeyIsValid(),
+    detail: tokenKeyIsValid() ? "Valid." : "Must be 32 random bytes in base64 (44 characters).",
+  });
+
+  return items;
+}
+
 export function authorizeUrl(state: string): string {
   const params = new URLSearchParams({
     response_type: "code",
-    client_id: process.env.SCHWAB_APP_KEY || "",
-    redirect_uri: process.env.SCHWAB_CALLBACK_URL || "",
+    client_id: schwabEnv("SCHWAB_APP_KEY"),
+    redirect_uri: schwabEnv("SCHWAB_CALLBACK_URL"),
     state,
   });
 
@@ -73,7 +129,7 @@ type TokenResponse = {
 
 async function requestToken(body: Record<string, string>): Promise<TokenResponse> {
   const basic = Buffer.from(
-    `${process.env.SCHWAB_APP_KEY}:${process.env.SCHWAB_APP_SECRET}`
+    `${schwabEnv("SCHWAB_APP_KEY")}:${schwabEnv("SCHWAB_APP_SECRET")}`
   ).toString("base64");
 
   const response = await fetch(`${apiBase()}/v1/oauth/token`, {
@@ -108,7 +164,7 @@ export async function connectWithCode(code: string): Promise<void> {
   const token = await requestToken({
     grant_type: "authorization_code",
     code,
-    redirect_uri: process.env.SCHWAB_CALLBACK_URL || "",
+    redirect_uri: schwabEnv("SCHWAB_CALLBACK_URL"),
   });
 
   if (!token.refresh_token) {

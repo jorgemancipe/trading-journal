@@ -5,6 +5,7 @@ import {
   randomBytes,
   timingSafeEqual,
 } from "node:crypto";
+import { schwabEnv } from "./env";
 
 /**
  * AES-256-GCM encryption for Schwab tokens at rest.
@@ -13,7 +14,7 @@ import {
  */
 
 function key(): Buffer {
-  const raw = process.env.SCHWAB_TOKEN_KEY || "";
+  const raw = schwabEnv("SCHWAB_TOKEN_KEY");
   const buffer = Buffer.from(raw, "base64");
 
   if (buffer.length !== 32) {
@@ -23,6 +24,15 @@ function key(): Buffer {
   }
 
   return buffer;
+}
+
+export function tokenKeyIsValid(): boolean {
+  try {
+    key();
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 export function encrypt(plain: string): string {
