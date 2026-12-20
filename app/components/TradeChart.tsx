@@ -8,6 +8,7 @@ import {
   parseTradeTime,
   shiftDay,
 } from "../../lib/marketTime";
+import { ema, vwap } from "../../lib/indicators";
 
 /**
  * Candlestick chart of a trade with entry/exit arrows (New York time).
@@ -40,6 +41,33 @@ const INTERVALS: { value: Interval; label: string; maxDays: number }[] = [
   { value: "1d", label: "D", maxDays: 800 },
 ];
 
+type IndicatorKey = "vwap" | "ema9" | "ema20";
+
+const INDICATORS: { key: IndicatorKey; label: string; color: string; intradayOnly?: boolean }[] = [
+  { key: "vwap", label: "VWAP", color: "#facc15", intradayOnly: true },
+  { key: "ema9", label: "EMA 9", color: "#22d3ee" },
+  { key: "ema20", label: "EMA 20", color: "#c084fc" },
+];
+
+const INDICATOR_STORAGE = "edgelog.chartIndicators";
+
+function loadIndicators(): Record<IndicatorKey, boolean> {
+  const all = { vwap: true, ema9: true, ema20: true };
+  try {
+    const saved = JSON.parse(window.localStorage.getItem(INDICATOR_STORAGE) || "null");
+    if (saved && typeof saved === "object") {
+      return {
+        vwap: saved.vwap !== false,
+        ema9: saved.ema9 !== false,
+        ema20: saved.ema20 !== false,
+      };
+    }
+  } catch {
+    // Storage unavailable: show all.
+  }
+  return all;
+}
+
 function daysBetween(from: string, to: string) {
   return (new Date(`${to}T12:00:00Z`).getTime() - new Date(`${from}T12:00:00Z`).getTime()) / 86_400_000;
 }
@@ -67,6 +95,22 @@ export default function TradeChart({ trade, height = 380 }: { trade: Trade; heig
           : "1d";
 
   const [interval, setInterval] = useState<Interval>(defaultInterval);
+  const [shown, setShown] = useState<Record<IndicatorKey, boolean>>(loadIndicators);
+  const showVwap = shown.vwap && interval !== "1d";
+  const showEma9 = shown.ema9;
+  const showEma20 = shown.ema20;
+
+  function toggleIndicator(key: IndicatorKey) {
+    setShown((current) => {
+      const next = { ...current, [key]: !current[key] };
+      try {
+        window.localStorage.setItem(INDICATOR_STORAGE, JSON.stringify(next));
+      } catch {
+        // Not saved; the choice still applies now.
+      }
+      return next;
+    });
+  }
 
   // Intervals that can show the whole trade.
   const usable = INTERVALS.filter((item) => item.value === "1d" || (entry?.hasTime && spanDays <= item.maxDays));
@@ -179,6 +223,24 @@ export default function TradeChart({ trade, height = 380 }: { trade: Trade; heig
         })) as never
       );
 
+      // Indicators (thin lines, no price labels so they never hide Entry/Exit).
+      const indicatorLine = (points: { time: number | string; value: number }[], color: string, width: 1 | 2) => {
+        if (points.length === 0) return;
+        const series = chart.addSeries(lib.LineSeries, {
+          color,
+          lineWidth: width,
+          priceLineVisible: false,
+          lastValueVisible: false,
+          crosshairMarkerVisible: false,
+          // Indicators follow the candles' scale instead of stretching it.
+          autoscaleInfoProvider: () => null,
+        });
+        series.setData(points as never);
+      };
+      if (showVwap) indicatorLine(vwap(bars), "#facc15", 2);
+      if (showEma9) indicatorLine(ema(bars, 9), "#22d3ee", 1);
+      if (showEma20) indicatorLine(ema(bars, 20), "#c084fc", 1);
+
       // Snap a time to the bar that contains it.
       const barTime = (seconds: number, day: string): number | string | null => {
         if (interval === "1d") return bars.some((bar) => bar.time === day) ? day : null;
@@ -257,7 +319,7 @@ export default function TradeChart({ trade, height = 380 }: { trade: Trade; heig
       disposed = true;
       cleanup();
     };
-  }, [bars, interval, trade, entry, exit, isOption]);
+  }, [bars, interval, trade, entry, exit, isOption, showVwap, showEma9, showEma20]);
 
   if (!entry) {
     return <p className="text-sm text-slate-400">This trade has no valid date to chart.</p>;
@@ -293,6 +355,32 @@ export default function TradeChart({ trade, height = 380 }: { trade: Trade; heig
             );
           })}
         </div>
+      </div>
+
+      <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Indicators">
+        {INDICATORS.map((item) => {
+          const disabled = item.intradayOnly && interval === "1d";
+          const on = shown[item.key] && !disabled;
+          return (
+            <button
+              key={item.key}
+              type="button"
+              disabled={disabled}
+              onClick={() => toggleIndicator(item.key)}
+              aria-pressed={on}
+              title={disabled ? "VWAP is an intraday indicator" : on ? `Hide ${item.label}` : `Show ${item.label}`}
+              className={`flex items-center gap-1.5 rounded-md border px-2 py-0.5 text-xs font-semibold ${
+                on ? "border-slate-600 text-slate-200" : "border-slate-800 text-slate-500"
+              } disabled:opacity-40`}
+            >
+              <span
+                className="inline-block h-0.5 w-3 rounded"
+                style={{ backgroundColor: on ? item.color : "#475569" }}
+              />
+              {item.label}
+            </button>
+          );
+        })}
       </div>
 
       <div className="relative rounded-xl border border-slate-800 bg-slate-950" style={{ height }}>
