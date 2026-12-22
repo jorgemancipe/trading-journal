@@ -32,10 +32,9 @@ export default function TradesPage() {
 
 <EquityChart />
 
-<div className="grid grid-cols-1 xl:grid-cols-2 gap-6">
-  <CalendarHeatmap />
-  <SessionAnalysis />
-</div>
+<CalendarHeatmap />
+
+<SessionAnalysis />
 
 <DailyScoreChart />
 

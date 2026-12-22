@@ -23,6 +23,15 @@ function todayLocalDate() {
 
 export default function JournalPage() {
   const [journalDate, setJournalDate] = useState(todayLocalDate);
+
+  // Open a specific day from a link such as /journal?date=2026-12-17
+  // (used by the Trading Calendar).
+  useEffect(() => {
+    const requested = new URLSearchParams(window.location.search).get("date");
+    if (requested && /^\d{4}-\d{2}-\d{2}$/.test(requested)) {
+      queueMicrotask(() => setJournalDate(requested));
+    }
+  }, []);
   const [notes, setNotes] = useState("");
   const [focus, setFocus] = useState("");
   const [mistakes, setMistakes] = useState("");
