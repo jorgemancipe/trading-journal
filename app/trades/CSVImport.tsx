@@ -99,6 +99,13 @@ function numberValue(value: unknown): number {
   return negative ? -result : result;
 }
 
+/** "2026-12-17T09:30:12" -> "12/17 09:30" (already New York time). */
+function previewTime(value: string): string {
+  const match = /^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2}))?/.exec(value || "");
+  if (!match) return value || "";
+  return `${match[2]}/${match[3]}/${match[1].slice(2)}${match[4] ? ` ${match[4]}:${match[5]}` : ""}`;
+}
+
 function money(value: number): string {
   return value.toLocaleString("en-US", {
     minimumFractionDigits: 2,
@@ -1134,6 +1141,15 @@ export default function CSVImport() {
     };
   }, [previewTrades, trades]);
 
+  const totalFees = useMemo(
+    () =>
+      previewTrades.reduce(
+        (sum, trade) => sum + (trade.commission || 0) + (trade.fees || 0),
+        0
+      ),
+    [previewTrades]
+  );
+
   const totalPnL = useMemo(
     () =>
       previewTrades.reduce(
@@ -1702,8 +1718,13 @@ export default function CSVImport() {
               />
 
               <PreviewCard
-                label="Preview P&L"
+                label="Preview P&L (after fees)"
                 value={`$${money(totalPnL)}`}
+              />
+
+              <PreviewCard
+                label="Commissions & Fees"
+                value={`$${money(totalFees)}`}
               />
             </div>
 
@@ -1731,15 +1752,19 @@ export default function CSVImport() {
             )}
 
             <div className="overflow-x-auto">
-              <table className="w-full min-w-[750px] text-left text-sm">
+              <table className="w-full min-w-[1050px] text-left text-sm">
                 <thead className="bg-slate-800 text-slate-400">
                   <tr>
+                    <th className="p-3">Opened (NY)</th>
+                    <th className="p-3">Closed (NY)</th>
                     <th className="p-3">Symbol</th>
                     <th className="p-3">Direction</th>
                     <th className="p-3">Quantity</th>
                     <th className="p-3">Entry</th>
                     <th className="p-3">Exit</th>
-                    <th className="p-3">P&L</th>
+                    <th className="p-3">Gross P&L</th>
+                    <th className="p-3">Fees</th>
+                    <th className="p-3">Net P&L</th>
                     <th className="p-3">Status</th>
                   </tr>
                 </thead>
@@ -1754,6 +1779,14 @@ export default function CSVImport() {
 
                     return (
                       <tr key={trade.sourceKey}>
+                        <td className="whitespace-nowrap p-3 text-slate-300">
+                          {previewTime(trade.entryDate)}
+                        </td>
+
+                        <td className="whitespace-nowrap p-3 text-slate-300">
+                          {trade.open ? "—" : previewTime(trade.exitDate)}
+                        </td>
+
                         <td className="p-3 font-semibold">
                           {trade.symbol}
                         </td>
@@ -1778,9 +1811,26 @@ export default function CSVImport() {
 
                         <td
                           className={
+                            trade.grossProfit >= 0
+                              ? "p-3 text-emerald-400/80"
+                              : "p-3 text-red-400/80"
+                          }
+                        >
+                          {money(trade.grossProfit)}
+                        </td>
+
+                        <td className="p-3 text-slate-400">
+                          {money(
+                            (trade.commission || 0) +
+                              (trade.fees || 0)
+                          )}
+                        </td>
+
+                        <td
+                          className={
                             trade.profit >= 0
-                              ? "p-3 text-emerald-400"
-                              : "p-3 text-red-400"
+                              ? "p-3 font-semibold text-emerald-400"
+                              : "p-3 font-semibold text-red-400"
                           }
                         >
                           {money(trade.profit)}
