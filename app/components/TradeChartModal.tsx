@@ -1,15 +1,20 @@
 "use client";
 
 import { useEffect } from "react";
-import type { Trade } from "../context/TradesContext";
+import { useTrades, type Trade } from "../context/TradesContext";
 import TradeChart from "./TradeChart";
+import TradeReview from "./TradeReview";
 
 function money(value: number) {
   return `${value < 0 ? "-" : ""}$${Math.abs(value).toFixed(2)}`;
 }
 
 /** Pop-up with a trade's chart and key numbers. Esc or the X closes it. */
-export default function TradeChartModal({ trade, onClose }: { trade: Trade; onClose: () => void }) {
+export default function TradeChartModal({ trade: opened, onClose }: { trade: Trade; onClose: () => void }) {
+  // Follow the saved version of the trade, so a saved review shows at once.
+  const { trades } = useTrades();
+  const trade = trades.find((item) => String(item.id) === String(opened.id)) || opened;
+
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (event.key === "Escape") onClose();
@@ -62,6 +67,10 @@ export default function TradeChartModal({ trade, onClose }: { trade: Trade; onCl
         </div>
 
         <TradeChart trade={trade} height={440} />
+
+        <div className="mt-4">
+          <TradeReview key={String(trade.id)} trade={trade} />
+        </div>
       </div>
     </div>
   );

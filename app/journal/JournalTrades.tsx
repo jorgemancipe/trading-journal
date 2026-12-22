@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { useTrades } from "../context/TradesContext";
 import TradeChart from "../components/TradeChart";
+import TradeReview, { GradeBadge, setupLabel } from "../components/TradeReview";
 
 /**
  * The selected day's trades on the Journal page. Click a trade to show its
@@ -24,7 +25,7 @@ export default function JournalTrades({ date }: { date: string }) {
         <div>
           <h2 className="text-lg font-semibold">Trades on this day</h2>
           <p className="mt-1 text-sm text-slate-400">
-            Click a trade to see its chart with entry and exit arrows.
+            Click a trade to see its chart and to review it: setup, grade (A+ to D) and notes.
           </p>
         </div>
         {dayTrades.length > 0 && (
@@ -60,6 +61,12 @@ export default function JournalTrades({ date }: { date: string }) {
                       {trade.direction || trade.side} · {trade.quantity}
                       {time && time !== "00:00" ? ` · ${time}` : ""}
                     </span>
+                    <GradeBadge grade={trade.grade} />
+                    {setupLabel(trade.strategy) && (
+                      <span className="rounded-md border border-slate-700 px-1.5 py-0.5 text-xs text-slate-300">
+                        {setupLabel(trade.strategy)}
+                      </span>
+                    )}
                   </span>
                   <span className={`font-semibold ${profit >= 0 ? "text-emerald-400" : "text-red-400"}`}>
                     {profit < 0 ? "-" : ""}${Math.abs(profit).toFixed(2)}
@@ -67,7 +74,8 @@ export default function JournalTrades({ date }: { date: string }) {
                 </button>
 
                 {open && (
-                  <div className="border-t border-slate-800 p-4">
+                  <div className="space-y-4 border-t border-slate-800 p-4">
+                    <TradeReview key={String(trade.id)} trade={trade} />
                     <TradeChart trade={trade} height={360} />
                   </div>
                 )}

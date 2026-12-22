@@ -3,6 +3,8 @@
 import { useMemo, useState } from "react";
 import { useTrades, type Trade } from "../context/TradesContext";
 import TradeChartModal from "../components/TradeChartModal";
+import { GradeBadge } from "../components/TradeReview";
+import { REVIEW_GRADES } from "../context/TradesContext";
 
 type SortField =
   | "date"
@@ -239,6 +241,7 @@ export default function TradeHistory() {
   const [search, setSearch] = useState("");
   const [sideFilter, setSideFilter] = useState("ALL");
   const [strategyFilter, setStrategyFilter] = useState("ALL");
+  const [gradeFilter, setGradeFilter] = useState("ALL");
   const [resultFilter, setResultFilter] = useState("ALL");
 
   const [datePreset, setDatePreset] =
@@ -402,6 +405,10 @@ export default function TradeHistory() {
         strategyFilter === "ALL" ||
         String(trade.strategy || "") === strategyFilter;
 
+      const matchesGrade =
+        gradeFilter === "ALL" ||
+        (gradeFilter === "NONE" ? !trade.grade : trade.grade === gradeFilter);
+
       const matchesResult =
         resultFilter === "ALL" ||
         (resultFilter === "WIN" && profit > 0) ||
@@ -420,6 +427,7 @@ export default function TradeHistory() {
         matchesSearch &&
         matchesSide &&
         matchesStrategy &&
+        matchesGrade &&
         matchesResult &&
         matchesStart &&
         matchesEnd
@@ -505,6 +513,7 @@ export default function TradeHistory() {
     search,
     sideFilter,
     strategyFilter,
+    gradeFilter,
     resultFilter,
     presetRange,
     sortField,
@@ -570,6 +579,7 @@ export default function TradeHistory() {
     setSearch("");
     setSideFilter("ALL");
     setStrategyFilter("ALL");
+    setGradeFilter("ALL");
     setResultFilter("ALL");
     setDatePreset("ALL");
     setFromDate("");
@@ -596,6 +606,8 @@ export default function TradeHistory() {
       "Net PnL",
       "R Multiple",
       "Strategy",
+      "Grade",
+      "Notes",
       "Broker",
       "Account",
     ];
@@ -612,6 +624,8 @@ export default function TradeHistory() {
       n(trade.profit).toFixed(2),
       getRMultiple(trade).toFixed(2),
       trade.strategy || "",
+      trade.grade || "",
+      trade.notes || "",
       trade.broker || "",
       trade.account || "",
     ]);
@@ -838,7 +852,7 @@ export default function TradeHistory() {
           />
         </div>
 
-        <div className="mt-5 grid gap-3 md:grid-cols-2 xl:grid-cols-4">
+        <div className="mt-5 grid gap-3 md:grid-cols-2 xl:grid-cols-5">
           <input
             type="search"
             aria-label="Search trades"
@@ -872,6 +886,21 @@ export default function TradeHistory() {
                 {strategy}
               </option>
             ))}
+          </select>
+
+          <select
+            aria-label="Filter by grade"
+            value={gradeFilter}
+            onChange={(event) => setGradeFilter(event.target.value)}
+            className="rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-sm text-white outline-none focus:border-emerald-500"
+          >
+            <option value="ALL">All grades</option>
+            {REVIEW_GRADES.map((value) => (
+              <option key={value} value={value}>
+                Grade {value}
+              </option>
+            ))}
+            <option value="NONE">Not graded</option>
           </select>
 
           <select
@@ -981,7 +1010,7 @@ export default function TradeHistory() {
         </form>
       )}
       <div className="overflow-x-auto">
-        <table className="min-w-[1250px] w-full text-left text-sm">
+        <table className="min-w-[1320px] w-full text-left text-sm">
           <thead className="bg-slate-900 text-xs uppercase tracking-wider text-slate-400">
             <tr>
               <SortableHeader
@@ -1040,6 +1069,10 @@ export default function TradeHistory() {
 
               <th className="px-4 py-3 font-medium">
                 Strategy
+              </th>
+
+              <th className="px-4 py-3 font-medium">
+                Grade
               </th>
 
               <th className="px-4 py-3 font-medium">
@@ -1162,6 +1195,10 @@ export default function TradeHistory() {
                     {trade.strategy || "Unspecified"}
                   </td>
 
+                  <td className="px-4 py-3">
+                    {trade.grade ? <GradeBadge grade={trade.grade} /> : <span className="text-slate-600">—</span>}
+                  </td>
+
                   <td className="px-4 py-3 text-slate-400">
                     {trade.broker || "Unknown"}
                   </td>
@@ -1192,7 +1229,7 @@ export default function TradeHistory() {
             {filteredTrades.length === 0 && (
               <tr>
                 <td
-                  colSpan={12}
+                  colSpan={13}
                   className="px-4 py-12 text-center text-slate-500"
                 >
                   No trades match the selected filters.

@@ -85,6 +85,20 @@ export type Trade = {
   open?: boolean;
   // Exit time (New York), saved for imported trades; used by trade charts.
   exitDate?: string;
+  // Review grade: A+, A, B, C or D (empty = not graded).
+  grade?: string;
+};
+
+export type TradeReview = {
+  strategy: string;
+  grade: string;
+  notes: string;
+};
+
+export type ReviewResult = TradeMutationResult & {
+  // True when the grade could not be saved because supabase/trades_grade.sql
+  // has not been run yet (setup and notes were still saved).
+  gradeNotSaved?: boolean;
 };
 
 type CloudTradeRow = {
@@ -114,6 +128,8 @@ type CloudTradeRow = {
   is_open: boolean | null;
   // Present once supabase/trades_exit_date.sql has been run.
   exit_date?: string | null;
+  // Present once supabase/trades_grade.sql has been run.
+  grade?: string | null;
 };
 
 export type AddTradesResult = {
@@ -145,6 +161,13 @@ type TradesContextType = {
   updateTrade: (
     trade: Trade
   ) => Promise<TradeMutationResult>;
+
+  // Saves only the review fields (setup, grade, notes). Allowed in
+  // production: it never changes prices, quantities or P&L.
+  reviewTrade: (
+    tradeId: string,
+    review: TradeReview
+  ) => Promise<ReviewResult>;
 
   deleteTrade: (
     tradeId: string
@@ -250,6 +273,7 @@ function cloudRowToTrade(
     screenshotUrl: row.screenshot_url || undefined,
     open: Boolean(row.is_open),
     exitDate: row.exit_date || undefined,
+    grade: row.grade || undefined,
   };
 }
 
@@ -312,6 +336,8 @@ function tradeToCloudRow(
 }
 
 /** True when Supabase rejected a row because exit_date doesn't exist yet. */
+export const REVIEW_GRADES = ["A+", "A", "B", "C", "D"];
+
 function missingExitDateColumn(error: { message?: string } | null) {
   return Boolean(error?.message && error.message.includes("exit_date"));
 }
@@ -1137,6 +1163,91 @@ export function TradesProvider({
     ]
   );
 
+  const reviewTrade = useCallback(
+    async (
+      tradeId: string,
+      review: TradeReview
+    ): Promise<ReviewResult> => {
+      if (!storageLoaded || !activeUserId.current) {
+        return { success: false, error: "Trading records are not ready." };
+      }
+
+      const grade = review.grade.trim();
+      if (grade && !REVIEW_GRADES.includes(grade)) {
+        return { success: false, error: "Grade must be A+, A, B, C or D." };
+      }
+
+      const expectedUserId = activeUserId.current;
+      const expectedGeneration = authGeneration.current;
+
+      try {
+        const supabase = createClient();
+        const {
+          data: { user },
+          error: userError,
+        } = await supabase.auth.getUser();
+
+        if (
+          userError ||
+          !user ||
+          user.id !== expectedUserId ||
+          expectedGeneration !== authGeneration.current
+        ) {
+          throw new Error("Authentication changed. Review not saved.");
+        }
+
+        const base = {
+          strategy: review.strategy.trim().slice(0, 80) || null,
+          notes: review.notes.trim().slice(0, 4000) || null,
+        };
+
+        let gradeNotSaved = false;
+        let result = await supabase
+          .from("trades")
+          .update({ ...base, grade: grade || null })
+          .eq("id", tradeId)
+          .eq("user_id", user.id)
+          .select("*");
+
+        if (result.error?.message?.includes("grade")) {
+          // Grade column not created yet: save the rest.
+          gradeNotSaved = true;
+          result = await supabase
+            .from("trades")
+            .update(base)
+            .eq("id", tradeId)
+            .eq("user_id", user.id)
+            .select("*");
+        }
+
+        if (result.error) throw result.error;
+
+        const rows = (result.data || []) as CloudTradeRow[];
+        if (rows.length !== 1) {
+          throw new Error("Supabase did not confirm the review. Refresh EdgeLog and try again.");
+        }
+
+        if (activeUserId.current !== user.id) {
+          throw new Error("Account changed. Refresh EdgeLog.");
+        }
+
+        const confirmed = cloudRowToTrade(rows[0]);
+        const nextTrades = tradesRef.current.map((trade) =>
+          String(trade.id) === tradeId ? confirmed : trade
+        );
+        setVisibleTrades(nextTrades);
+        saveLocalSnapshot(user.id, nextTrades);
+
+        return { success: true, gradeNotSaved };
+      } catch (error) {
+        const message = error instanceof Error ? error.message : "Review could not be saved.";
+        console.error("Trade review failed:", error);
+        return { success: false, error: message };
+      }
+    },
+    [storageLoaded, setVisibleTrades, saveLocalSnapshot]
+  );
+
   /*
    * New: delete one existing trade.
    *
@@ -1358,6 +1469,7 @@ export function TradesProvider({
         addTrade,
         addTrades,
         updateTrade,
+        reviewTrade,
         deleteTrade,
         setTrades,
         clearTrades,
