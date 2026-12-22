@@ -5,7 +5,6 @@ import TradesClient from "./TradesClient";
 import Dashboard from "./Dashboard";
 import DailyScoreChart from "./DailyScoreChart";
 import CalendarHeatmap from "./CalendarHeatmap";
-import TradeCountByDate from "./TradeCountByDate";
 import SessionAnalysis from "./SessionAnalysis";
 import TradeHistory from "./TradeHistory";
 import EquityChart from "./EquityChart";
@@ -38,7 +37,6 @@ export default function TradesPage() {
 
 <DailyScoreChart />
 
-<TradeCountByDate />
 
 <TradeHistory />  
 

@@ -3,7 +3,6 @@
 import EquityChart from "../trades/EquityChart";
 import MonthlyAnalysis from "../trades/MonthlyAnalysis";
 import CalendarHeatmap from "../trades/CalendarHeatmap";
-import TradeCountByDate from "../trades/TradeCountByDate";
 import SessionAnalysis from "../trades/SessionAnalysis";
 import DailyScoreChart from "../trades/DailyScoreChart";
 
@@ -31,7 +30,6 @@ export default function AnalyticsPage() {
 
         <CalendarHeatmap />
 
-        <TradeCountByDate />
 
         <DailyScoreChart />
       </div>
