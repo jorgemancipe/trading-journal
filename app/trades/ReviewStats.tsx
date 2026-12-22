@@ -10,8 +10,8 @@ import { createClient } from "../../lib/supabase/client";
 
 /**
  * Strategy Set Review and performance by grade and setup.
- * Category 1/2 = A+, A, B (trades that follow the strategy).
- * Category 3/4 = C, D (trades that don't).
+ * A+ / A / B = trades that follow the strategy.
+ * C / D = trades that don't.
  */
 
 type Period = "all" | "month" | "30d" | "week" | "custom";
@@ -205,8 +205,8 @@ function SetColumn({
           {line("Winning %", `${pct(stats.wins, stats.trades).toFixed(2)}%`)}
           {line("Average winner", stats.wins ? money(avgWin(stats)) : "—")}
           {line("Average loser", stats.losses ? money(-avgLoss(stats)) : "—")}
-          {line("Winners : losers (count)", ratioCount, `${stats.wins} winners ÷ ${stats.losses} losers`)}
-          {line("Avg winner ÷ avg loser ($)", ratioDollar, "Average winning trade ÷ average losing trade, in dollars")}
+          {line("Trades winners:losers ratio", ratioCount, `${stats.wins} winning trades ÷ ${stats.losses} losing trades`)}
+          {line("$ winners:$ losers ratio", ratioDollar, "Average $ per winning trade ÷ average $ per losing trade")}
           {line(
             "Average trades per day",
             days ? (stats.trades / days).toFixed(2) : "—",
@@ -355,8 +355,8 @@ export default function ReviewStats() {
         <div>
           <h2 className="text-xl font-bold">Strategy Set Review</h2>
           <p className="mt-1 text-sm text-slate-400">
-            Category 1/2 = A+, A, B (following the strategy) · Category 3/4 = C, D. Grade trades in the Journal or
-            from a trade&apos;s chart.
+            A+ / A / B = trades that follow the strategy · C / D = trades that don&apos;t. Grade trades in the
+            Journal or from a trade&apos;s chart.
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -417,14 +417,14 @@ export default function ReviewStats() {
       <div className="mt-4 grid grid-cols-2 gap-3 md:grid-cols-5">
         {[
           { label: "Total trades", value: all.trades, color: "text-white" },
-          { label: "Category 1/2 (A+/A/B)", value: cat12.trades, color: "text-emerald-300" },
-          { label: "Category 3/4 (C/D)", value: cat34.trades, color: "text-amber-300" },
+          { label: "A+ / A / B trades", value: cat12.trades, color: "text-emerald-300" },
+          { label: "C / D trades", value: cat34.trades, color: "text-amber-300" },
           { label: "Not graded", value: notGraded, color: "text-slate-400" },
           {
             label: "Discipline %",
             value: graded ? `${pct(cat12.trades, graded).toFixed(0)}%` : "—",
             color: "text-sky-300",
-            hint: "Category 1/2 trades ÷ graded trades",
+            hint: "A+ / A / B trades ÷ graded trades",
           },
         ].map((card) => (
           <div key={card.label} className="rounded-xl border border-slate-800 bg-slate-950 p-3" title={card.hint}>
@@ -438,7 +438,7 @@ export default function ReviewStats() {
         <SetColumn title="Total performance" subtitle="All trades" stats={all} days={days} accent="text-white" showR={showR} />
         <SetColumn
           title="Strategy stats"
-          subtitle="Category 1/2 · A+, A, B"
+          subtitle="A+ · A · B trades"
           stats={cat12}
           days={days}
           accent="text-emerald-300"
@@ -446,7 +446,7 @@ export default function ReviewStats() {
         />
         <SetColumn
           title="Non-strategy stats"
-          subtitle="Category 3/4 · C, D"
+          subtitle="C · D trades"
           stats={cat34}
           days={days}
           accent="text-amber-300"
@@ -572,7 +572,7 @@ function SetObservations({ setKey, label }: { setKey: string; label: string }) {
         onChange={(event) => setText(event.target.value)}
         rows={4}
         maxLength={4000}
-        placeholder="e.g. I took more Category 3 trades this week; stop trading after 11:00"
+        placeholder="e.g. I took more C trades this week; stop trading after 11:00"
         className="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-slate-100 placeholder:text-slate-600"
       />
       <div className="mt-2 flex flex-wrap items-center gap-3">
