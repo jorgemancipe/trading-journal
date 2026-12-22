@@ -49,7 +49,8 @@ export async function GET(request: Request) {
       connectedAt: row.connected_at,
       expiresAt: row.refresh_expires_at,
       hoursLeft: Math.max(0, Math.floor(msLeft / 3_600_000)),
-      setup,
+      // The setup check is only needed (and shown) while not connected.
+      ...(msLeft > 0 ? {} : { setup }),
     });
   } catch (error) {
     return NextResponse.json(
