@@ -34,6 +34,29 @@ import { createClient } from "../../lib/supabase/client";
 const TEST_SUPABASE_HOST =
   "jtzpalufdlhiqrwqzruj.supabase.co";
 
+
+/** Supabase returns at most 1,000 rows per request; read every page. */
+const PAGE_SIZE = 1000;
+
+async function fetchAllPages<Row>(
+  page: (
+    from: number,
+    to: number
+  ) => PromiseLike<{ data: unknown[] | null; error: { message: string } | null }>
+): Promise<{ data: Row[]; error: { message: string } | null }> {
+  const rows: Row[] = [];
+
+  for (let from = 0; ; from += PAGE_SIZE) {
+    const { data, error } = await page(from, from + PAGE_SIZE - 1);
+    if (error) return { data: rows, error };
+    const batch = (data || []) as Row[];
+    rows.push(...batch);
+    if (batch.length < PAGE_SIZE) break;
+  }
+
+  return { data: rows, error: null };
+}
+
 export type Trade = {
   id: number | string;
   date: string;
@@ -510,13 +533,16 @@ export function TradesProvider({
 
         activeUserId.current = user.id;
 
-        const { data, error } = await supabase
-          .from("trades")
-          .select("*")
-          .eq("user_id", user.id)
-          .order("trade_date", {
-            ascending: true,
-          });
+        const { data, error } = await fetchAllPages<CloudTradeRow>(
+          (from, to) =>
+            supabase
+              .from("trades")
+              .select("*")
+              .eq("user_id", user.id)
+              .order("trade_date", { ascending: true })
+              .order("id", { ascending: true })
+              .range(from, to)
+        );
 
         if (error) {
           throw error;
@@ -753,16 +779,21 @@ export function TradesProvider({
         const {
           data: existing,
           error: readError,
-        } = await supabase
-          .from("trades")
-          .select("source_key")
-          .eq("user_id", user.id);
+        } = await fetchAllPages<{ source_key: string | null }>(
+          (from, to) =>
+            supabase
+              .from("trades")
+              .select("source_key, id")
+              .eq("user_id", user.id)
+              .order("id", { ascending: true })
+              .range(from, to)
+        );
 
         if (readError) {
           throw readError;
         }
 
-        const existingKeys = new Set(
+        const existingKeys = new Set<string | null | undefined>(
           (existing || [])
             .map((row) => row.source_key)
             .filter(Boolean)
