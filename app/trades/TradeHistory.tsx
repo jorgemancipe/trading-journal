@@ -12,6 +12,7 @@ type SortField =
   | "entry"
   | "exit"
   | "profit"
+  | "fees"
   | "rMultiple";
 
 type SortDirection = "asc" | "desc";
@@ -23,6 +24,11 @@ type DatePreset =
   | "THIS_MONTH"
   | "LAST_MONTH"
   | "CUSTOM";
+
+/** Commissions plus fees for one trade (already subtracted from Net P&L). */
+function tradeFees(trade: Trade): number {
+  return n(trade.commission) + n(trade.fees);
+}
 
 function n(value: unknown): number {
   if (value === null || value === undefined || value === "") {
@@ -460,6 +466,11 @@ export default function TradeHistory() {
           secondValue = n(b.profit);
           break;
 
+        case "fees":
+          firstValue = tradeFees(a);
+          secondValue = tradeFees(b);
+          break;
+
         case "rMultiple":
           firstValue = getRMultiple(a);
           secondValue = getRMultiple(b);
@@ -502,6 +513,7 @@ export default function TradeHistory() {
 
   const summary = useMemo(() => {
     let netPnl = 0;
+    let fees = 0;
     let wins = 0;
     let losses = 0;
 
@@ -509,6 +521,7 @@ export default function TradeHistory() {
       const profit = n(trade.profit);
 
       netPnl += profit;
+      fees += tradeFees(trade);
 
       if (profit > 0) wins++;
       if (profit < 0) losses++;
@@ -521,6 +534,7 @@ export default function TradeHistory() {
       wins,
       losses,
       netPnl,
+      fees,
       winRate: total ? (wins / total) * 100 : 0,
     };
   }, [filteredTrades]);
@@ -577,6 +591,8 @@ export default function TradeHistory() {
       "Quantity",
       "Entry",
       "Exit",
+      "Gross PnL",
+      "Commissions and Fees",
       "Net PnL",
       "R Multiple",
       "Strategy",
@@ -591,6 +607,8 @@ export default function TradeHistory() {
       n(trade.quantity),
       n(trade.entry),
       n(trade.exit),
+      (n(trade.profit) + tradeFees(trade)).toFixed(2),
+      tradeFees(trade).toFixed(2),
       n(trade.profit).toFixed(2),
       getRMultiple(trade).toFixed(2),
       trade.strategy || "",
@@ -643,6 +661,7 @@ export default function TradeHistory() {
             <td>${n(trade.quantity)}</td>
             <td>${formatPrice(trade.entry)}</td>
             <td>${formatPrice(trade.exit)}</td>
+            <td>${formatMoney(tradeFees(trade))}</td>
             <td>${formatMoney(trade.profit)}</td>
             <td>${getRMultiple(trade).toFixed(2)}R</td>
             <td>${escapeHtml(trade.strategy || "")}</td>
@@ -688,6 +707,7 @@ export default function TradeHistory() {
           <div class="summary">
             <strong>Trades: ${summary.total}</strong>
             <strong>Net P&amp;L: ${formatMoney(summary.netPnl)}</strong>
+            <strong>Commissions &amp; Fees: ${formatMoney(summary.fees)}</strong>
             <strong>Win Rate: ${summary.winRate.toFixed(1)}%</strong>
           </div>
           <table>
@@ -699,6 +719,7 @@ export default function TradeHistory() {
                 <th>Quantity</th>
                 <th>Entry</th>
                 <th>Exit</th>
+                <th>Fees</th>
                 <th>Net P&amp;L</th>
                 <th>R</th>
                 <th>Strategy</th>
@@ -776,7 +797,7 @@ export default function TradeHistory() {
           </div>
         )}
 
-        <div className="mt-5 grid grid-cols-2 gap-3 lg:grid-cols-5">
+        <div className="mt-5 grid grid-cols-2 gap-3 lg:grid-cols-6">
           <SummaryCard
             label="Filtered Trades"
             value={String(summary.total)}
@@ -798,6 +819,12 @@ export default function TradeHistory() {
             label="Win Rate"
             value={`${summary.winRate.toFixed(1)}%`}
             color="text-sky-400"
+          />
+
+          <SummaryCard
+            label="Commissions & Fees"
+            value={formatMoney(summary.fees)}
+            color="text-slate-300"
           />
 
           <SummaryCard
@@ -954,7 +981,7 @@ export default function TradeHistory() {
         </form>
       )}
       <div className="overflow-x-auto">
-        <table className="min-w-[1150px] w-full text-left text-sm">
+        <table className="min-w-[1250px] w-full text-left text-sm">
           <thead className="bg-slate-900 text-xs uppercase tracking-wider text-slate-400">
             <tr>
               <SortableHeader
@@ -991,6 +1018,12 @@ export default function TradeHistory() {
                 label="Exit"
                 onClick={() => changeSort("exit")}
                 indicator={sortIndicator("exit")}
+              />
+
+              <SortableHeader
+                label="Fees"
+                onClick={() => changeSort("fees")}
+                indicator={sortIndicator("fees")}
               />
 
               <SortableHeader
@@ -1090,6 +1123,13 @@ export default function TradeHistory() {
                   </td>
 
                   <td
+                    className="px-4 py-3 text-slate-400"
+                    title={`Commission ${formatMoney(n(trade.commission))} + fees ${formatMoney(n(trade.fees))}`}
+                  >
+                    {formatMoney(tradeFees(trade))}
+                  </td>
+
+                  <td
                     className={[
                       "px-4 py-3 font-bold",
                       profit > 0
@@ -1152,7 +1192,7 @@ export default function TradeHistory() {
             {filteredTrades.length === 0 && (
               <tr>
                 <td
-                  colSpan={11}
+                  colSpan={12}
                   className="px-4 py-12 text-center text-slate-500"
                 >
                   No trades match the selected filters.
