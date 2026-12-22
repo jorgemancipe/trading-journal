@@ -10,6 +10,7 @@ import {
   type ReactNode,
 } from "react";
 
+import { riskFromStop } from "../../lib/risk";
 import { createClient } from "../../lib/supabase/client";
 
 /*
@@ -93,6 +94,9 @@ export type TradeReview = {
   strategy: string;
   grade: string;
   notes: string;
+  // Stop price: a number sets it (and the trade's dollar risk), null clears
+  // it, undefined leaves stop and risk unchanged.
+  stop?: number | null;
 };
 
 export type ReviewResult = TradeMutationResult & {
@@ -1196,10 +1200,25 @@ export function TradesProvider({
           throw new Error("Authentication changed. Review not saved.");
         }
 
-        const base = {
+        const base: Record<string, string | number | null> = {
           strategy: review.strategy.trim().slice(0, 80) || null,
           notes: review.notes.trim().slice(0, 4000) || null,
         };
+
+        if (review.stop !== undefined) {
+          const current = tradesRef.current.find((trade) => String(trade.id) === tradeId);
+          if (!current) throw new Error("Trade not found. Refresh EdgeLog.");
+          if (review.stop === null) {
+            base.stop_price = null;
+            base.risk = 0;
+          } else {
+            if (!(review.stop > 0) || review.stop === Number(current.entry)) {
+              throw new Error("The stop must be a price above 0 and different from the entry.");
+            }
+            base.stop_price = review.stop;
+            base.risk = riskFromStop(current, review.stop);
+          }
+        }
 
         let gradeNotSaved = false;
         let result = await supabase

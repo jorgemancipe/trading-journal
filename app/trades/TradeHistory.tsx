@@ -5,6 +5,8 @@ import { useTrades, type Trade } from "../context/TradesContext";
 import TradeChartModal from "../components/TradeChartModal";
 import { GradeBadge } from "../components/TradeReview";
 import { REVIEW_GRADES } from "../context/TradesContext";
+import { rMultiple, tradeRisk } from "../../lib/risk";
+import { useDefaultRisk } from "../../lib/useDefaultRisk";
 
 type SortField =
   | "date"
@@ -98,10 +100,9 @@ function getDirection(trade: Trade): string {
   return side || "Unknown";
 }
 
-function getRMultiple(trade: Trade): number {
-  const risk = Math.abs(n(trade.risk));
-
-  return risk > 0 ? n(trade.profit) / risk : 0;
+/** R-multiple using the trade's own risk, else the default Risk Per Trade (0 = unknown). */
+function getRMultiple(trade: Trade, defaultRisk: number): number {
+  return rMultiple(trade, defaultRisk) ?? 0;
 }
 
 function tradeKey(trade: Trade): string {
@@ -139,6 +140,7 @@ function csvCell(value: unknown): string {
 
 export default function TradeHistory() {
   const { trades, updateTrade, deleteTrade, canManageTrades, syncing } = useTrades();
+  const defaultRisk = useDefaultRisk();
 
   const [editing, setEditing] = useState<Trade | null>(null);
   const [editDate, setEditDate] = useState("");
@@ -480,8 +482,8 @@ export default function TradeHistory() {
           break;
 
         case "rMultiple":
-          firstValue = getRMultiple(a);
-          secondValue = getRMultiple(b);
+          firstValue = getRMultiple(a, defaultRisk);
+          secondValue = getRMultiple(b, defaultRisk);
           break;
 
         default:
@@ -518,6 +520,7 @@ export default function TradeHistory() {
     presetRange,
     sortField,
     sortDirection,
+    defaultRisk,
   ]);
 
   const summary = useMemo(() => {
@@ -622,7 +625,7 @@ export default function TradeHistory() {
       (n(trade.profit) + tradeFees(trade)).toFixed(2),
       tradeFees(trade).toFixed(2),
       n(trade.profit).toFixed(2),
-      getRMultiple(trade).toFixed(2),
+      getRMultiple(trade, defaultRisk).toFixed(2),
       trade.strategy || "",
       trade.grade || "",
       trade.notes || "",
@@ -677,7 +680,7 @@ export default function TradeHistory() {
             <td>${formatPrice(trade.exit)}</td>
             <td>${formatMoney(tradeFees(trade))}</td>
             <td>${formatMoney(trade.profit)}</td>
-            <td>${getRMultiple(trade).toFixed(2)}R</td>
+            <td>${getRMultiple(trade, defaultRisk).toFixed(2)}R</td>
             <td>${escapeHtml(trade.strategy || "")}</td>
           </tr>
         `
@@ -1090,7 +1093,8 @@ export default function TradeHistory() {
               const duplicate = isDuplicate(trade);
               const profit = n(trade.profit);
               const direction = getDirection(trade);
-              const rMultiple = getRMultiple(trade);
+              const rValue = getRMultiple(trade, defaultRisk);
+              const riskInfo = tradeRisk(trade, defaultRisk);
 
               return (
                 <tr
@@ -1179,16 +1183,23 @@ export default function TradeHistory() {
                   <td
                     className={[
                       "px-4 py-3 font-semibold",
-                      rMultiple > 0
+                      rValue > 0
                         ? "text-emerald-400"
-                        : rMultiple < 0
+                        : rValue < 0
                           ? "text-red-400"
                           : "text-slate-400",
                     ].join(" ")}
+                    title={
+                      riskInfo.source === "trade"
+                        ? `Risk $${riskInfo.risk.toFixed(2)} (this trade's stop)`
+                        : riskInfo.source === "default"
+                          ? `Risk $${riskInfo.risk.toFixed(2)} (default Risk Per Trade from Settings)`
+                          : "No risk set"
+                    }
                   >
-                    {n(trade.risk) > 0
-                      ? `${rMultiple.toFixed(2)}R`
-                      : "N/A"}
+                    {riskInfo.source === "none"
+                      ? "N/A"
+                      : `${riskInfo.source === "default" ? "≈" : ""}${rValue.toFixed(2)}R`}
                   </td>
 
                   <td className="px-4 py-3 text-slate-300">

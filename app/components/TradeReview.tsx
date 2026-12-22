@@ -3,6 +3,8 @@
 import { useEffect, useMemo, useState } from "react";
 import { REVIEW_GRADES, useTrades, type Trade } from "../context/TradesContext";
 import { createClient } from "../../lib/supabase/client";
+import { riskFromStop, tradeRisk } from "../../lib/risk";
+import { useDefaultRisk } from "../../lib/useDefaultRisk";
 
 /**
  * Review a trade: its setup (strategy / playbook), a grade (A+ to D) and
@@ -60,6 +62,9 @@ export default function TradeReview({ trade }: { trade: Trade }) {
   const [strategy, setStrategy] = useState(setupLabel(trade.strategy));
   const [grade, setGrade] = useState(trade.grade || "");
   const [notes, setNotes] = useState(trade.notes || "");
+  const savedStop = trade.stop && trade.stop > 0 ? String(trade.stop) : "";
+  const [stopText, setStopText] = useState(savedStop);
+  const defaultRisk = useDefaultRisk();
   const [playbooks, setPlaybooks] = useState<string[]>([]);
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState<{ text: string; good: boolean } | null>(null);
@@ -87,15 +92,40 @@ export default function TradeReview({ trade }: { trade: Trade }) {
     return list;
   }, [playbooks, trades]);
 
+  const stopValue = stopText.trim() === "" ? null : Number(stopText);
+  const stopInvalid =
+    stopValue !== null && (!Number.isFinite(stopValue) || stopValue <= 0 || stopValue === Number(trade.entry));
+  const stopChanged = stopText.trim() !== savedStop;
+
+  // Risk preview: from the stop being typed, else the trade's saved risk, else the default.
+  const preview =
+    stopValue !== null && !stopInvalid
+      ? { risk: riskFromStop(trade, stopValue), source: "stop" as const }
+      : stopChanged && stopValue === null
+        ? { ...tradeRisk({ ...trade, risk: 0 }, defaultRisk) }
+        : tradeRisk(trade, defaultRisk);
+  const previewR = preview.risk > 0 ? (Number(trade.profit) || 0) / preview.risk : null;
+
   const changed =
     strategy.trim() !== setupLabel(trade.strategy) ||
     grade !== (trade.grade || "") ||
-    notes.trim() !== (trade.notes || "").trim();
+    notes.trim() !== (trade.notes || "").trim() ||
+    stopChanged;
 
   async function save() {
     setSaving(true);
     setMessage(null);
-    const result = await reviewTrade(String(trade.id), { strategy, grade, notes });
+    if (stopInvalid) {
+      setSaving(false);
+      setMessage({ text: "The stop must be a price above 0 and different from the entry.", good: false });
+      return;
+    }
+    const result = await reviewTrade(String(trade.id), {
+      strategy,
+      grade,
+      notes,
+      ...(stopChanged ? { stop: stopValue } : {}),
+    });
     setSaving(false);
 
     if (!result.success) {
@@ -158,6 +188,46 @@ export default function TradeReview({ trade }: { trade: Trade }) {
         </div>
       </div>
 
+      <div className="mt-4 flex flex-wrap items-end gap-4">
+        <label className="block text-xs text-slate-400">
+          Stop price (optional)
+          <input
+            type="number"
+            inputMode="decimal"
+            step="any"
+            min="0"
+            value={stopText}
+            onChange={(event) => setStopText(event.target.value)}
+            placeholder={`Entry ${Number(trade.entry).toFixed(2)}`}
+            className={`mt-1 block w-40 rounded-lg border bg-slate-900 px-3 py-2 text-sm text-slate-100 placeholder:text-slate-600 ${
+              stopInvalid ? "border-red-500" : "border-slate-700"
+            }`}
+          />
+        </label>
+        <div className="pb-2 text-sm text-slate-400">
+          {preview.risk > 0 ? (
+            <>
+              Risk:{" "}
+              <span className="font-semibold text-slate-200">${preview.risk.toFixed(2)}</span>{" "}
+              <span className="text-xs">
+                ({preview.source === "stop" ? "from this stop" : preview.source === "trade" ? "saved for this trade" : "default from Settings"})
+              </span>
+              {previewR !== null && (
+                <>
+                  {" · "}Result:{" "}
+                  <span className={`font-semibold ${previewR >= 0 ? "text-emerald-300" : "text-red-300"}`}>
+                    {previewR >= 0 ? "+" : ""}
+                    {previewR.toFixed(2)}R
+                  </span>
+                </>
+              )}
+            </>
+          ) : (
+            <span className="text-xs">Enter a stop, or set Risk Per Trade in Settings, to see this trade in R.</span>
+          )}
+        </div>
+      </div>
+
       <label className="mt-4 block text-xs text-slate-400">
         Notes
         <textarea
@@ -184,7 +254,7 @@ export default function TradeReview({ trade }: { trade: Trade }) {
             {message.text}
           </span>
         )}
-        <span className="text-xs text-slate-500">Only the setup, grade and notes are changed.</span>
+        <span className="text-xs text-slate-500">Only the setup, grade, stop and notes are changed; prices and P&amp;L never change.</span>
       </div>
     </div>
   );

@@ -298,7 +298,7 @@ export default function SettingsPage() {
             />
             <SettingField
               label="Risk Per Trade"
-              description="Default dollar risk used when planning a trade."
+              description="Your normal dollar risk per trade. Used to show trades in R when a trade has no stop entered in its review."
               value={settings.riskPerTrade}
               onChange={(value) => updateSetting("riskPerTrade", value)}
             />
