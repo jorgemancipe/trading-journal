@@ -5,6 +5,7 @@ import TradesClient from "./TradesClient";
 import Dashboard from "./Dashboard";
 import DailyScoreChart from "./DailyScoreChart";
 import CalendarHeatmap from "./CalendarHeatmap";
+import ReviewStats from "./ReviewStats";
 import SessionAnalysis from "./SessionAnalysis";
 import TradeHistory from "./TradeHistory";
 import EquityChart from "./EquityChart";
@@ -32,6 +33,8 @@ export default function TradesPage() {
 <EquityChart />
 
 <CalendarHeatmap />
+
+<ReviewStats />
 
 <SessionAnalysis />
 

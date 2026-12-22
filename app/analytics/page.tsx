@@ -3,6 +3,7 @@
 import EquityChart from "../trades/EquityChart";
 import MonthlyAnalysis from "../trades/MonthlyAnalysis";
 import CalendarHeatmap from "../trades/CalendarHeatmap";
+import ReviewStats from "../trades/ReviewStats";
 import SessionAnalysis from "../trades/SessionAnalysis";
 import DailyScoreChart from "../trades/DailyScoreChart";
 
@@ -29,6 +30,8 @@ export default function AnalyticsPage() {
         </div>
 
         <CalendarHeatmap />
+
+        <ReviewStats />
 
 
         <DailyScoreChart />
