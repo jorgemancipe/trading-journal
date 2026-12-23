@@ -13,6 +13,7 @@ import {
   type CommissionSettings,
 } from "../../lib/commissionSettings";
 import { isPaperTrade, PAPER_ACCOUNT } from "../../lib/accountView";
+import { riskFromStop } from "../../lib/risk";
 import { useSchwabStatus } from "../../lib/schwab/useSchwabStatus";
 
 type BrokerType = "DAS" | "IBKR" | "Thinkorswim" | "Schwab" | "Alpaca";
@@ -39,6 +40,8 @@ type Execution = {
   // or closed a position. Prevents a lone closing order from being read
   // as a brand-new position.
   positionEffect?: "OPENING" | "CLOSING" | "";
+  // Planned stop price, from an optional "Stop" column on the opening row.
+  stop?: number;
 };
 
 type BuiltTrade = Trade & {
@@ -81,6 +84,7 @@ type Position = {
   route: string;
   executionIds: string[];
   multiplier: number;
+  stop?: number;
 };
 
 function numberValue(value: unknown): number {
@@ -703,6 +707,8 @@ function parseExecutions(
       originalIndex: index,
       multiplier,
       positionEffect: sideEffect(rawSide),
+      stop:
+        numberValue(getValue(row, ["Stop", "Stop Price"])) || undefined,
     };
 
     execution.id = stableHash(
@@ -750,6 +756,7 @@ function createPosition(
     exitDate: "",
     route: execution.route,
     executionIds: [execution.id],
+    stop: execution.stop,
     multiplier:
       execution.multiplier && execution.multiplier > 0
         ? execution.multiplier
@@ -831,6 +838,14 @@ function buildTrades(
       const sourceKey =
         `edgelog-import-${stableHash(identity)}`;
 
+      // A stop on the wrong side of the entry is not a planned risk.
+      const stop =
+        p.stop &&
+        p.stop > 0 &&
+        (p.direction === "Long" ? p.stop < entry : p.stop > entry)
+          ? p.stop
+          : undefined;
+
       trades.push({
         id: sourceKey,
         sourceKey,
@@ -852,7 +867,13 @@ function buildTrades(
           p.commission.toFixed(2)
         ),
         fees: Number(p.fees.toFixed(2)),
-        risk: 0,
+        risk: stop
+          ? riskFromStop(
+              { symbol: p.symbol, entry, quantity: p.entryQuantity },
+              stop
+            )
+          : 0,
+        stop,
         strategy: "IMPORT",
         broker: p.broker,
         account: p.account,
@@ -1022,7 +1043,7 @@ function buildTrades(
 }
 
 export default function CSVImport() {
-  const { allTrades: trades, addTrades, setView, storageLoaded, syncing } = useTrades();
+  const { allTrades: trades, addTrades, reviewTrade, setView, storageLoaded, syncing } = useTrades();
 
   const [commission, setCommission] =
     useState<CommissionSettings>(DEFAULT_COMMISSION);
@@ -1102,6 +1123,9 @@ export default function CSVImport() {
 
     const newTrades: BuiltTrade[] = [];
 
+    // Already imported without a stop, and this file has one.
+    const missingStops: { saved: Trade; stop: number }[] = [];
+
     let duplicateCount = 0;
     let crossSourceCount = 0;
 
@@ -1127,6 +1151,18 @@ export default function CSVImport() {
       ) {
         duplicateCount++;
         if (fromOtherSource) crossSourceCount++;
+
+        if (trade.stop && !seenSourceKeys.has(sourceKey)) {
+          const saved = trades.find(
+            (item) =>
+              item.sourceKey === sourceKey ||
+              tradeIdentity(item) === fingerprint
+          );
+          if (saved && !saved.stop && !(Number(saved.risk) > 0)) {
+            missingStops.push({ saved, stop: trade.stop });
+          }
+        }
+        seenSourceKeys.add(sourceKey);
         continue;
       }
 
@@ -1140,6 +1176,7 @@ export default function CSVImport() {
       newTrades,
       duplicateCount,
       crossSourceCount,
+      missingStops,
     };
   }, [previewTrades, trades]);
 
@@ -1439,6 +1476,40 @@ export default function CSVImport() {
       setMessage("Could not reach Schwab. Please try again.");
     } finally {
       setSchwabLoading(false);
+    }
+  }
+
+  /** Adds only the stop (and its risk) to trades that are already saved. */
+  async function addMissingStops() {
+    const items = duplicateAnalysis.missingStops;
+    if (!items.length || saving || syncing || !storageLoaded) return;
+
+    setSaving(true);
+    let done = 0;
+
+    try {
+      for (const { saved, stop } of items) {
+        const result = await reviewTrade(String(saved.id), {
+          strategy: saved.strategy || "",
+          grade: saved.grade || "",
+          notes: saved.notes || "",
+          stop,
+        });
+
+        if (!result.success) {
+          setMessage(
+            `Stops added to ${done} of ${items.length} trade(s). ${saved.symbol} failed: ${result.error || "Unknown error"}`
+          );
+          return;
+        }
+        done++;
+      }
+
+      setMessage(
+        `Stops added to ${done} trade(s). R is now based on each trade's own risk.`
+      );
+    } finally {
+      setSaving(false);
     }
   }
 
@@ -1774,6 +1845,7 @@ export default function CSVImport() {
                     <th className="p-3">Quantity</th>
                     <th className="p-3">Entry</th>
                     <th className="p-3">Exit</th>
+                    <th className="p-3">Stop</th>
                     <th className="p-3">Gross P&L</th>
                     <th className="p-3">Fees</th>
                     <th className="p-3">Net P&L</th>
@@ -1821,6 +1893,10 @@ export default function CSVImport() {
                             : trade.exit.toFixed(4)}
                         </td>
 
+                        <td className="p-3 text-slate-400">
+                          {trade.stop ? trade.stop.toFixed(4) : "—"}
+                        </td>
+
                         <td
                           className={
                             trade.grossProfit >= 0
@@ -1865,6 +1941,24 @@ export default function CSVImport() {
               Review the execution count, positions,
               and P&L before importing.
             </div>
+
+            {duplicateAnalysis.missingStops.length > 0 && (
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-sky-500/30 bg-sky-500/10 p-4 text-sm text-sky-200">
+                <p>
+                  {duplicateAnalysis.missingStops.length} saved trade(s)
+                  have no stop, and this file includes it. Prices,
+                  quantities and P&amp;L will not change.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => void addMissingStops()}
+                  disabled={saving || syncing || !storageLoaded}
+                  className="rounded-lg bg-sky-500 px-4 py-2 font-semibold text-slate-950 hover:bg-sky-400 disabled:cursor-not-allowed disabled:opacity-40"
+                >
+                  {saving ? "Adding stops..." : "Add stops to saved trades"}
+                </button>
+              </div>
+            )}
 
             <div className="flex flex-wrap gap-3">
               <button
