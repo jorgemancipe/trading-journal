@@ -10,17 +10,17 @@ function money(value: number) {
 }
 
 function summarize(trades: Trade[]) {
-  const closed = trades.filter((trade) => !trade.open);
-  const profits = closed.map((trade) => Number(trade.profit) || 0);
+  // Same trades as every other page, so the totals always agree.
+  const profits = trades.map((trade) => Number(trade.profit) || 0);
   const wins = profits.filter((value) => value > 0);
   const losses = profits.filter((value) => value < 0);
   const won = wins.reduce((sum, value) => sum + value, 0);
   const lost = -losses.reduce((sum, value) => sum + value, 0);
 
   return {
-    trades: closed.length,
+    trades: trades.length,
     net: won - lost,
-    winRate: closed.length ? (wins.length / closed.length) * 100 : null,
+    winRate: trades.length ? (wins.length / trades.length) * 100 : null,
     averageWin: wins.length ? won / wins.length : null,
     averageLoss: losses.length ? -lost / losses.length : null,
     profitFactor: lost > 0 ? won / lost : null,
@@ -65,7 +65,7 @@ export default function BrokerSummary() {
     <section className="rounded-2xl border border-slate-800 bg-slate-900 p-6">
       <h2 className="text-xl font-semibold text-white">Real accounts by broker</h2>
       <p className="mt-1 text-sm text-slate-400">
-        Closed trades only. Click a broker to see only its trades on every page.
+        Click a broker to see only its trades on every page.
       </p>
       <div className="mt-4 overflow-x-auto">
         <table className="w-full min-w-[640px] text-sm text-slate-200">
