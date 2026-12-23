@@ -3,7 +3,7 @@
 import { useMemo, useState } from "react";
 
 import { isPaperTrade } from "../../lib/accountView";
-import { findExtraCopies, findMiscalculated, findUnfinished } from "../../lib/tradeCheck";
+import { findExtraCopies, findMiscalculated, findReplaced, findUnfinished } from "../../lib/tradeCheck";
 import { useTrades, type Trade } from "../context/TradesContext";
 import { downloadFullBackup } from "./BackupPanel";
 
@@ -18,7 +18,7 @@ export default function DataCheckPanel() {
   const [status, setStatus] = useState("");
   const [error, setError] = useState("");
 
-  const { copies, wrong, unfinished } = useMemo(() => {
+  const { copies, wrong, replaced, unfinished } = useMemo(() => {
     const extra = findExtraCopies(allTrades);
     const extraIds = new Set(extra.map((item) => item.extra.id));
     const kept = allTrades.filter((trade) => !extraIds.has(trade.id));
@@ -27,15 +27,19 @@ export default function DataCheckPanel() {
     const byKeep = new Map<Trade, number>();
     for (const item of extra) byKeep.set(item.keep, (byKeep.get(item.keep) || 0) + 1);
 
+    const outdated = findReplaced(kept);
+    const outdatedIds = new Set(outdated.map((item) => item.trade.id));
+
     return {
+      replaced: outdated,
       copies: { lines: [...byKeep], count: extra.length, profit: total(extra.map((item) => item.extra)) },
       wrong: findMiscalculated(kept),
-      unfinished: findUnfinished(kept),
+      unfinished: findUnfinished(kept).filter((trade) => !outdatedIds.has(trade.id)),
     };
   }, [allTrades]);
 
   const change = wrong.reduce((sum, item) => sum + item.net - (Number(item.trade.profit) || 0), 0);
-  const fixable = copies.count + wrong.length;
+  const fixable = copies.count + wrong.length + replaced.length;
 
   async function backup() {
     setBusy(true);
@@ -55,8 +59,11 @@ export default function DataCheckPanel() {
   async function fix() {
     if (
       !window.confirm(
-        `Remove ${copies.count} extra copies and correct the profit of ${wrong.length} trades?\n\n` +
-          "One copy of every trade stays. Removed copies can only come back from your backup file."
+        "Do this now?\n\n" +
+          (copies.count ? `- Remove ${copies.count} extra copies (one copy of every trade stays)\n` : "") +
+          (replaced.length ? `- Remove ${replaced.length} old unfinished trade(s) you imported again\n` : "") +
+          (wrong.length ? `- Correct the profit of ${wrong.length} trades\n` : "") +
+          "\nRemoved trades can only come back from your backup file."
       )
     ) {
       return;
@@ -66,7 +73,7 @@ export default function DataCheckPanel() {
     setStatus("Fixing trades. Keep this page open...");
     const result = await fixTrades();
     setBusy(false);
-    setStatus(`Removed ${result.removed} extra copies and corrected ${result.corrected} trades.`);
+    setStatus(`Removed ${result.removed} records and corrected ${result.corrected} trades.`);
     if (!result.success) setError(result.error || "Not everything was fixed.");
   }
 
@@ -84,7 +91,7 @@ export default function DataCheckPanel() {
       ) : (
         <div className="mt-5 space-y-6 text-sm">
           {fixable === 0 && (
-            <p className="text-emerald-300">No extra copies or wrong profits found in {allTrades.length} trades.</p>
+            <p className="text-emerald-300">No extra copies, old unfinished trades or wrong profits found in {allTrades.length} trades.</p>
           )}
 
           {copies.count > 0 && (
@@ -145,6 +152,26 @@ export default function DataCheckPanel() {
                   </tbody>
                 </table>
               </div>
+            </div>
+          )}
+
+          {replaced.length > 0 && (
+            <div>
+              <h3 className="font-semibold text-white">
+                {replaced.length} old unfinished {replaced.length === 1 ? "trade" : "trades"} you imported again
+              </h3>
+              <p className="mt-1 text-slate-400">
+                An older import skipped the short sales of that day. The new trades have the same shares, so the old
+                record is removed.
+              </p>
+              <ul className="mt-2 space-y-1">
+                {replaced.map(({ trade, by }) => (
+                  <li key={trade.id}>
+                    {String(trade.date).slice(0, 10)}: {trade.symbol} {trade.direction} {trade.quantity}, showing{" "}
+                    {money(Number(trade.profit) || 0)}. Replaced by {by.length} finished trades, {money(total(by))}
+                  </li>
+                ))}
+              </ul>
             </div>
           )}
 

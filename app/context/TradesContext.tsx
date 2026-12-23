@@ -20,7 +20,7 @@ import {
   saveView,
   subscribeView,
 } from "../../lib/accountView";
-import { findExtraCopies, findMiscalculated } from "../../lib/tradeCheck";
+import { findExtraCopies, findMiscalculated, findReplaced } from "../../lib/tradeCheck";
 import { riskFromStop } from "../../lib/risk";
 import { createClient } from "../../lib/supabase/client";
 
@@ -1512,7 +1512,9 @@ export function TradesProvider({
         throw new Error("Authentication changed. Nothing more was changed.");
       }
 
-      const extraIds = findExtraCopies(tradesRef.current).map((item) => String(item.extra.id));
+      const extras = new Set(findExtraCopies(tradesRef.current).map((item) => item.extra));
+      const outdated = findReplaced(tradesRef.current.filter((trade) => !extras.has(trade)));
+      const extraIds = [...extras, ...outdated.map((item) => item.trade)].map((trade) => String(trade.id));
       for (let i = 0; i < extraIds.length; i += 50) {
         const batch = extraIds.slice(i, i + 50);
         const { data, error } = await supabase
