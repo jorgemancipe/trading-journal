@@ -11,7 +11,7 @@ import {
   type Side,
 } from "../tradeBuilder";
 
-/** What /api/schwab/executions returns for each execution. */
+/** One Schwab execution. */
 export type SchwabItem = {
   activityId: string;
   orderId: string;
@@ -88,6 +88,20 @@ export function autoImportRange(saved: Trade[], now: Date = new Date()) {
   return { from, to, addSince };
 }
 
+/**
+ * The DAS account trades through Schwab: a symbol and day saved from a DAS
+ * file is already complete, even if the fills were split differently.
+ */
+export function savedFromDasFile(saved: Trade[]): (trade: Trade) => boolean {
+  const key = (trade: Trade, date: unknown) => `${String(trade.symbol).trim().toUpperCase()}|${day(date)}`;
+  const days = new Set(
+    saved
+      .filter((trade) => String(trade.broker || "").trim().toUpperCase() === "DAS" && !isPaperTrade(trade))
+      .map((trade) => key(trade, trade.date))
+  );
+  return (trade) => days.has(key(trade, trade.date)) || days.has(key(trade, trade.exitDate));
+}
+
 export type AutoImportPlan = {
   add: BuiltTrade[];
   // Already saved from a DAS file: importing the day again would count it twice.
@@ -110,13 +124,7 @@ export function planAutoImport(items: SchwabItem[], saved: Trade[], addSince: st
     saved.filter((trade) => !isSchwab(trade) && !isPaperTrade(trade)).map(crossSourceIdentity)
   );
 
-  // The DAS account trades through Schwab: a symbol and day saved from a DAS
-  // file is already complete, even if the fills were split differently.
-  const dasDays = new Set(
-    saved
-      .filter((trade) => String(trade.broker || "").trim().toUpperCase() === "DAS" && !isPaperTrade(trade))
-      .map((trade) => `${String(trade.symbol).trim().toUpperCase()}|${day(trade.date)}`)
-  );
+  const inDas = savedFromDasFile(saved);
 
   const builtKeys = new Set(built.map((trade) => trade.sourceKey));
   const builtIdentities = new Set(built.map(tradeIdentity));
@@ -137,10 +145,8 @@ export function planAutoImport(items: SchwabItem[], saved: Trade[], addSince: st
   for (const trade of built) {
     if (trade.open || day(trade.exitDate) < addSince || isSaved(trade)) continue;
 
-    const symbol = trade.symbol.trim().toUpperCase();
     if (
-      dasDays.has(`${symbol}|${day(trade.date)}`) ||
-      dasDays.has(`${symbol}|${day(trade.exitDate)}`) ||
+      inDas(trade) ||
       otherSources.has(crossSourceIdentity(trade))
     ) {
       plan.savedFromDas.push(trade);
@@ -160,7 +166,8 @@ const OFF_KEY = "edgelog.autoSchwab.off";
 const LAST_KEY = "edgelog.autoSchwab.last";
 export const AUTO_SCHWAB_EVENT = "edgelog:auto-schwab";
 
-export type LastCheck = { at: string; ok: boolean; text: string };
+// again: worth trying soon (the scanner wasn't running).
+export type LastCheck = { at: string; ok: boolean; text: string; again?: boolean };
 
 function read(key: string): string {
   try {

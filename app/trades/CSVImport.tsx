@@ -13,8 +13,8 @@ import {
   type CommissionSettings,
 } from "../../lib/commissionSettings";
 import { isPaperTrade } from "../../lib/accountView";
-import { schwabToExecutions, type SchwabItem } from "../../lib/schwab/autoImport";
-import { useSchwabStatus } from "../../lib/schwab/useSchwabStatus";
+import { savedFromDasFile, schwabToExecutions } from "../../lib/schwab/autoImport";
+import { scannerExecutions, useScanner } from "../../lib/schwab/scanner";
 import {
   type BrokerType,
   type BuiltTrade,
@@ -37,9 +37,8 @@ export default function CSVImport() {
   const [commission, setCommission] =
     useState<CommissionSettings>(DEFAULT_COMMISSION);
 
-  const { status: schwabStatus } = useSchwabStatus();
+  const { status: scanner } = useScanner();
   const [schwabLoading, setSchwabLoading] = useState(false);
-  const [needsReconnect, setNeedsReconnect] = useState(false);
   // Schwab imports a date range so positions held overnight are matched.
   const [schwabLookbackDays, setSchwabLookbackDays] = useState(30);
 
@@ -115,6 +114,8 @@ export default function CSVImport() {
     // Already imported without a stop, and this file has one.
     const missingStops: { saved: Trade; stop: number }[] = [];
 
+    const inDas = savedFromDasFile(trades);
+
     let duplicateCount = 0;
     let crossSourceCount = 0;
 
@@ -129,7 +130,7 @@ export default function CSVImport() {
           [...brokers].some(
             (broker) => broker !== String(trade.broker || "").toUpperCase()
           )
-      );
+      ) || (trade.broker === "Schwab" && inDas(trade));
 
       if (
         existingSourceKeys.has(sourceKey) ||
@@ -359,7 +360,6 @@ export default function CSVImport() {
 
   async function handleSchwabImport() {
     resetPreview();
-    setNeedsReconnect(false);
 
     if (!validDate(tradingDate)) {
       setMessage("Please select a valid trading date first.");
@@ -374,25 +374,7 @@ export default function CSVImport() {
     );
 
     try {
-      const response = await fetch("/api/schwab/executions", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ from: fromDate, to: tradingDate }),
-      });
-
-      const data = (await response.json().catch(() => ({}))) as {
-        executions?: SchwabItem[];
-        skipped?: number;
-        error?: string;
-        reconnect?: boolean;
-      };
-
-      if (!response.ok || !data.executions) {
-        setNeedsReconnect(Boolean(data.reconnect));
-        setMessage(data.error || "Could not read trades from Schwab.");
-        return;
-      }
-
+      const data = await scannerExecutions(fromDate, tradingDate);
       const executions = schwabToExecutions(data.executions);
 
       const warnings: string[] = [];
@@ -429,7 +411,7 @@ export default function CSVImport() {
       );
     } catch (error) {
       console.error("Schwab import failed:", error);
-      setMessage("Could not reach Schwab. Please try again.");
+      setMessage(error instanceof Error ? error.message : "Could not reach Schwab. Please try again.");
     } finally {
       setSchwabLoading(false);
     }
@@ -611,32 +593,13 @@ export default function CSVImport() {
 
         {brokerType === "Schwab" ? (
           <div className="rounded-lg border border-slate-700 bg-slate-900 p-4">
-            {!schwabStatus ? (
-              <p className="text-sm text-slate-400">
-                Checking Schwab connection...
+            {!scanner ? (
+              <p className="text-sm text-slate-400">Checking the scanner...</p>
+            ) : !scanner.linked || scanner.state !== "ok" ? (
+              <p className="text-sm text-amber-200">
+                {scanner.linked ? scanner.message : "EdgeLog is not connected to your scanner in this browser."} See
+                Settings &gt; Schwab trades.
               </p>
-            ) : !schwabStatus.configured ||
-              !schwabStatus.allowed ? (
-              <p className="text-sm text-slate-400">
-                Schwab is not set up for this account yet.
-                See Settings &gt; Schwab Connection.
-              </p>
-            ) : !schwabStatus.connected || needsReconnect ? (
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <p className="text-sm text-amber-200">
-                  {schwabStatus.expired || needsReconnect
-                    ? "Your weekly Schwab sign-in has expired."
-                    : "Schwab is not connected yet."}
-                </p>
-                <a
-                  href="/api/schwab/connect"
-                  className="rounded-lg bg-amber-400 px-4 py-2 font-semibold text-slate-950 hover:bg-amber-300"
-                >
-                  {schwabStatus.expired || needsReconnect
-                    ? "Reconnect Schwab"
-                    : "Connect Schwab"}
-                </a>
-              </div>
             ) : (
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div className="text-sm text-slate-400">

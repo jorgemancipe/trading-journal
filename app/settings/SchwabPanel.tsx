@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { useState, useSyncExternalStore } from "react";
+
 import {
   autoSchwabOn,
   lastCheckText,
@@ -8,19 +9,7 @@ import {
   setAutoSchwabOn,
   type LastCheck,
 } from "../../lib/schwab/autoImport";
-import { timeLeftLabel, useSchwabStatus } from "../../lib/schwab/useSchwabStatus";
-
-const RESULT_MESSAGES: Record<string, { text: string; good: boolean }> = {
-  connected: { text: "Schwab connected. You can now import trades from Schwab.", good: true },
-  cancelled: { text: "Schwab sign-in was cancelled. Nothing was changed.", good: false },
-  state_mismatch: {
-    text: "That sign-in could not be verified, so it was ignored. Please click Connect Schwab again.",
-    good: false,
-  },
-  not_configured: { text: "Schwab is not set up on the server yet.", good: false },
-  not_allowed: { text: "Schwab is not enabled for this EdgeLog account.", good: false },
-  error: { text: "Schwab sign-in failed. Please try again in a minute.", good: false },
-};
+import { linkScanner, unlinkScanner, untilText, useScanner } from "../../lib/schwab/scanner";
 
 function AutoImportSetting() {
   const on = useSyncExternalStore(onAutoSchwabChange, autoSchwabOn, () => true);
@@ -44,7 +33,7 @@ function AutoImportSetting() {
         Add new trades automatically
       </label>
       <p className="mt-1 text-slate-400">
-        When EdgeLog is open, it adds your finished Schwab trades. Today&apos;s trades are added after 8:00 p.m. New
+        While EdgeLog and the scanner are open, EdgeLog adds your finished Schwab trades. Today&apos;s trades are added after 8:00 p.m. New
         York time (5:00 p.m. Pacific). Trades already saved are never changed.
       </p>
       {last && (
@@ -56,161 +45,97 @@ function AutoImportSetting() {
   );
 }
 
+const HELP = {
+  offline:
+    "Start the scanner on this computer and try again. If your browser asks whether EdgeLog may reach apps on this device, choose Allow.",
+  old: "Install the scanner update for EdgeLog, start the scanner again, and try once more.",
+  login:
+    "With the market closed: close the scanner, double-click schwab_login_windows.bat, sign in, then start the scanner again.",
+  other: "",
+  ok: "",
+};
+
 export default function SchwabPanel() {
-  const { status, reload } = useSchwabStatus();
-  const [result, setResult] = useState<string | null>(null);
+  const { status, reload } = useScanner();
   const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState("");
 
-  // Read ?schwab=... once after returning from Schwab, then clean the URL.
-  useEffect(() => {
-    const value = new URLSearchParams(window.location.search).get("schwab");
-    if (!value) return;
-
-    const url = new URL(window.location.href);
-    url.searchParams.delete("schwab");
-    window.history.replaceState(null, "", url.toString());
-
-    queueMicrotask(() => setResult(value));
-  }, []);
-
-  async function handleDisconnect() {
-    if (!confirm("Disconnect Schwab from EdgeLog? Your saved trades are not affected.")) return;
-
+  async function connect() {
     setBusy(true);
+    setProblem("");
     try {
-      await fetch("/api/schwab/disconnect", { method: "POST" });
-      setResult(null);
-      reload();
+      const result = await linkScanner();
+      if (result.state !== "ok") setProblem(`${result.message} ${HELP[result.state]}`.trim());
     } finally {
       setBusy(false);
     }
   }
 
-  const message = result ? RESULT_MESSAGES[result] : null;
+  const button =
+    "rounded-xl border border-slate-700 px-4 py-2 font-semibold text-slate-200 hover:border-emerald-500/60 disabled:opacity-60";
 
   return (
     <section className="rounded-2xl border border-slate-800 bg-slate-900 p-6">
-      <h2 className="text-xl font-semibold">Schwab Connection</h2>
+      <h2 className="text-xl font-semibold">Schwab trades</h2>
       <p className="mt-1 text-sm text-slate-400">
-        Import your trades straight from your Schwab account, including Schwab&apos;s exact
-        fees. Read-only: EdgeLog can never place orders or move money. You sign in on
-        Schwab&apos;s own website; EdgeLog never sees your Schwab password.
+        Your Gap &amp; Go scanner keeps the only Schwab sign-in, and EdgeLog reads your trades through it, with
+        Schwab&apos;s exact fees. Read-only: EdgeLog can never place orders or move money.
       </p>
-
-      {message && (
-        <div
-          role="status"
-          className={`mt-4 rounded-xl border p-3 text-sm ${
-            message.good
-              ? "border-emerald-500/20 bg-emerald-500/10 text-emerald-300"
-              : "border-amber-500/30 bg-amber-500/10 text-amber-200"
-          }`}
-        >
-          {message.text}
-        </div>
-      )}
 
       <div className="mt-5 rounded-xl border border-slate-800 bg-slate-950 p-4 text-sm">
         {!status ? (
-          <span className="text-slate-400">Checking Schwab connection...</span>
-        ) : !status.configured ? (
-          <div className="text-slate-400">
-            <div className="font-semibold text-slate-200">Not set up yet</div>
-            <p className="mt-1">
-              Schwab will appear here once the Schwab app keys are added to the EdgeLog
-              server settings.
-            </p>
-          </div>
-        ) : !status.allowed ? (
-          <div className="text-slate-400">
-            <div className="font-semibold text-slate-200">Not enabled for this account</div>
-            <p className="mt-1">The Schwab connection is limited to the account owner.</p>
-          </div>
-        ) : status.connected ? (
+          <span className="text-slate-400">Checking the scanner...</span>
+        ) : !status.linked ? (
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
-              <div className="font-semibold text-emerald-300">Connected</div>
-              <p className="mt-1 text-slate-400">
-                Schwab asks you to sign in again every 7 days. Time left:{" "}
-                <span className="font-semibold text-slate-200">
-                  {timeLeftLabel(status.hoursLeft ?? 0)}
-                </span>
-                .
-              </p>
+              <div className="font-semibold text-slate-200">Not connected in this browser</div>
+              <p className="mt-1 text-slate-400">Works on the computer that runs your scanner. Start the scanner first.</p>
             </div>
-            <div className="flex gap-2">
-              <a
-                href="/api/schwab/connect"
-                className="rounded-xl border border-slate-700 px-4 py-2 font-semibold text-slate-200 hover:border-emerald-500/60"
-              >
-                Reconnect
-              </a>
-              <button
-                type="button"
-                onClick={() => void handleDisconnect()}
-                disabled={busy}
-                className="rounded-xl border border-red-500/30 px-4 py-2 font-semibold text-red-300 hover:bg-red-500/10 disabled:opacity-60"
-              >
-                Disconnect
-              </button>
-            </div>
+            <button
+              type="button"
+              onClick={() => void connect()}
+              disabled={busy}
+              className="rounded-xl bg-emerald-500 px-5 py-3 font-semibold text-slate-950 hover:bg-emerald-400 disabled:opacity-60"
+            >
+              {busy ? "Connecting..." : "Connect to scanner"}
+            </button>
           </div>
         ) : (
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div>
-              <div className="font-semibold text-slate-200">
-                {status.expired ? "Weekly sign-in expired" : "Not connected"}
+          <>
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="min-w-0 flex-1">
+                <div className={`font-semibold ${status.state === "ok" ? "text-emerald-300" : "text-amber-200"}`}>
+                  {status.state === "ok" ? "Connected to your scanner" : status.message}
+                </div>
+                <p className="mt-1 text-slate-400">
+                  {status.state === "ok" ? (
+                    <>
+                      The scanner&apos;s Schwab sign-in lasts until{" "}
+                      <span className="font-semibold text-slate-200">{untilText(status.loginUntil)}</span>.
+                    </>
+                  ) : (
+                    HELP[status.state]
+                  )}
+                </p>
               </div>
-              <p className="mt-1 text-slate-400">
-                {status.expired
-                  ? "Schwab requires a new sign-in every 7 days."
-                  : "Connect once, then use Import from Schwab on the Trades page."}
-              </p>
+              <div className="flex gap-2">
+                <button type="button" onClick={reload} className={button}>
+                  Check again
+                </button>
+                <button type="button" onClick={unlinkScanner} className={button}>
+                  Turn off
+                </button>
+              </div>
             </div>
-            <a
-              href="/api/schwab/connect"
-              className="rounded-xl bg-emerald-500 px-5 py-3 font-semibold text-slate-950 hover:bg-emerald-400"
-            >
-              {status.expired ? "Reconnect Schwab" : "Connect Schwab"}
-            </a>
-          </div>
+            <AutoImportSetting />
+          </>
         )}
-        {status?.connected && <AutoImportSetting />}
-      </div>
-
-      {status?.setup && !status.connected && (
-        <details
-          className="mt-4 rounded-xl border border-slate-800 bg-slate-950 p-4 text-sm"
-          open={status.setup.some((item) => !item.ok)}
-        >
-          <summary className="cursor-pointer font-semibold text-slate-200">
-            Setup check{" "}
-            {status.setup.every((item) => item.ok) ? (
-              <span className="text-emerald-300">— all settings look right</span>
-            ) : (
-              <span className="text-amber-300">— something needs fixing</span>
-            )}
-          </summary>
-          <ul className="mt-3 space-y-2">
-            {status.setup.map((item) => (
-              <li key={item.label} className="flex gap-2">
-                <span className={item.ok ? "text-emerald-300" : "text-amber-300"}>
-                  {item.ok ? "✓" : "✗"}
-                </span>
-                <span>
-                  <span className="font-semibold text-slate-200">{item.label}:</span>{" "}
-                  <span className="break-all text-slate-400">{item.detail}</span>
-                </span>
-              </li>
-            ))}
-          </ul>
-          <p className="mt-3 text-xs text-slate-500">
-            Compare the App Key&apos;s first and last 4 characters with the Client ID on
-            developer.schwab.com, and the Callback URL with the one listed on your Schwab app.
-            Secrets are never shown here.
+        {problem && (
+          <p role="alert" className="mt-3 text-amber-200">
+            {problem}
           </p>
-        </details>
-      )}
+        )}
+      </div>
     </section>
   );
 }

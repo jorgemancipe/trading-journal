@@ -8,9 +8,8 @@ import {
   lastCheck,
   planAutoImport,
   saveLastCheck,
-  type SchwabItem,
 } from "../../lib/schwab/autoImport";
-import { useSchwabStatus } from "../../lib/schwab/useSchwabStatus";
+import { ScannerError, scannerExecutions, useScanner } from "../../lib/schwab/scanner";
 import type { BuiltTrade } from "../../lib/tradeBuilder";
 import { useTrades } from "../context/TradesContext";
 
@@ -33,29 +32,24 @@ function byDay(list: BuiltTrade[]): string {
 /** Adds finished Schwab trades when EdgeLog is opened. Never changes saved trades. */
 export default function AutoSchwabImport() {
   const { allTrades, addTrades, readSavedTrades, storageLoaded, syncing, syncError } = useTrades();
-  const { status } = useSchwabStatus();
+  const { status } = useScanner();
   const [notice, setNotice] = useState<{ good: boolean; text: string } | null>(null);
   const running = useRef(false);
 
-  const ready = Boolean(status?.connected && status.allowed && storageLoaded && !syncing && !syncError);
+  const ready = Boolean(status?.linked && status.state === "ok" && storageLoaded && !syncing && !syncError);
 
   const check = useCallback(async () => {
     if (running.current || !autoSchwabOn()) return;
     const last = lastCheck();
-    if (last && Date.now() - new Date(last.at).getTime() < EVERY_MS) return;
+    if (last && !last.again && Date.now() - new Date(last.at).getTime() < EVERY_MS) return;
 
     running.current = true;
-    const finish = (ok: boolean, text: string) => saveLastCheck({ at: new Date().toISOString(), ok, text });
+    const finish = (ok: boolean, text: string, again = false) =>
+      saveLastCheck({ at: new Date().toISOString(), ok, text, again });
 
     try {
       const { from, to, addSince } = autoImportRange(allTrades);
-      const response = await fetch("/api/schwab/executions", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ from, to }),
-      });
-      const data = (await response.json().catch(() => ({}))) as { executions?: SchwabItem[]; error?: string };
-      if (!response.ok || !data.executions) throw new Error(data.error || "Could not read trades from Schwab.");
+      const data = await scannerExecutions(from, to);
 
       let plan = planAutoImport(data.executions, allTrades, addSince);
       if (plan.add.length) {
@@ -100,8 +94,9 @@ export default function AutoSchwabImport() {
       );
     } catch (error) {
       const text = error instanceof Error ? error.message : "Unknown error.";
-      setNotice({ good: false, text: `Schwab trades were not updated. ${text}` });
-      finish(false, text);
+      const offline = error instanceof ScannerError && error.kind === "offline";
+      if (!offline) setNotice({ good: false, text: `Schwab trades were not updated. ${text}` });
+      finish(false, text, offline);
     } finally {
       running.current = false;
     }
