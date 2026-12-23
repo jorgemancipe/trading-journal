@@ -1,6 +1,13 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
+import {
+  autoSchwabOn,
+  lastCheckText,
+  onAutoSchwabChange,
+  setAutoSchwabOn,
+  type LastCheck,
+} from "../../lib/schwab/autoImport";
 import { timeLeftLabel, useSchwabStatus } from "../../lib/schwab/useSchwabStatus";
 
 const RESULT_MESSAGES: Record<string, { text: string; good: boolean }> = {
@@ -14,6 +21,40 @@ const RESULT_MESSAGES: Record<string, { text: string; good: boolean }> = {
   not_allowed: { text: "Schwab is not enabled for this EdgeLog account.", good: false },
   error: { text: "Schwab sign-in failed. Please try again in a minute.", good: false },
 };
+
+function AutoImportSetting() {
+  const on = useSyncExternalStore(onAutoSchwabChange, autoSchwabOn, () => true);
+  const text = useSyncExternalStore(onAutoSchwabChange, lastCheckText, () => "");
+  let last: LastCheck | null = null;
+  try {
+    last = text ? (JSON.parse(text) as LastCheck) : null;
+  } catch {
+    // Not readable: show nothing.
+  }
+
+  return (
+    <div className="mt-4 border-t border-slate-800 pt-4">
+      <label className="flex items-center gap-3 font-semibold text-slate-200">
+        <input
+          type="checkbox"
+          checked={on}
+          onChange={(event) => setAutoSchwabOn(event.target.checked)}
+          className="h-4 w-4 accent-emerald-500"
+        />
+        Add new trades automatically
+      </label>
+      <p className="mt-1 text-slate-400">
+        When EdgeLog is open, it adds your finished Schwab trades. Today&apos;s trades are added after 8:00 p.m. New
+        York time (5:00 p.m. Pacific). Trades already saved are never changed.
+      </p>
+      {last && (
+        <p className={`mt-2 ${last.ok ? "text-slate-400" : "text-amber-200"}`}>
+          Last check {new Date(last.at).toLocaleString("en-US", { dateStyle: "short", timeStyle: "short" })}: {last.text}
+        </p>
+      )}
+    </div>
+  );
+}
 
 export default function SchwabPanel() {
   const { status, reload } = useSchwabStatus();
@@ -134,6 +175,7 @@ export default function SchwabPanel() {
             </a>
           </div>
         )}
+        {status?.connected && <AutoImportSetting />}
       </div>
 
       {status?.setup && !status.connected && (

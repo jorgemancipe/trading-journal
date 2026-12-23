@@ -203,6 +203,10 @@ type TradesContextType = {
   // profit. It works out the list again itself, so nothing else can be changed.
   fixTrades: () => Promise<FixTradesResult>;
 
+  // The trades saved in the cloud right now (another browser may have added
+  // some). Null if they can't be read.
+  readSavedTrades: () => Promise<Trade[] | null>;
+
   setTrades: (trades: Trade[]) => void;
 
   clearTrades: () => void;
@@ -1482,6 +1486,23 @@ export function TradesProvider({
     ]
   );
 
+  const readSavedTrades = useCallback(async (): Promise<Trade[] | null> => {
+    const userId = activeUserId.current;
+    if (!userId) return null;
+    const supabase = createClient();
+    const { data, error } = await fetchAllPages<CloudTradeRow>((from, to) =>
+      supabase
+        .from("trades")
+        .select("*")
+        .eq("user_id", userId)
+        .order("trade_date", { ascending: true })
+        .order("id", { ascending: true })
+        .range(from, to)
+    );
+    if (error || activeUserId.current !== userId) return null;
+    return ((data || []) as CloudTradeRow[]).map(cloudRowToTrade);
+  }, []);
+
   const fixTrades = useCallback(async (): Promise<FixTradesResult> => {
     let removed = 0;
     let corrected = 0;
@@ -1614,6 +1635,7 @@ export function TradesProvider({
         reviewTrade,
         deleteTrade,
         fixTrades,
+        readSavedTrades,
         setTrades,
         clearTrades,
       }}
