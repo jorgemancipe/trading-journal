@@ -12,9 +12,10 @@ import {
   loadCommissionSettings,
   type CommissionSettings,
 } from "../../lib/commissionSettings";
+import { isPaperTrade, PAPER_ACCOUNT } from "../../lib/accountView";
 import { useSchwabStatus } from "../../lib/schwab/useSchwabStatus";
 
-type BrokerType = "DAS" | "IBKR" | "Thinkorswim" | "Schwab";
+type BrokerType = "DAS" | "IBKR" | "Thinkorswim" | "Schwab" | "Alpaca";
 type Side = "Buy" | "Sell";
 type Direction = "Long" | "Short";
 
@@ -509,10 +510,11 @@ function shiftDate(date: string, days: number): string {
  * Looser match used only against trades from a DIFFERENT source (e.g. the
  * same trade imported once from a DAS file and once from Schwab). Account
  * names and exact times differ between sources, so compare the trading day,
- * symbol, direction, size and prices.
+ * symbol, direction, size and prices. Practice and real trades never match.
  */
 function crossSourceIdentity(trade: Trade): string {
   return [
+    isPaperTrade(trade) ? "PAPER" : "REAL",
     String(trade.date || "").slice(0, 10),
     String(trade.symbol || "").trim().toUpperCase(),
     String(trade.direction || trade.side || "").trim().toUpperCase(),
@@ -664,7 +666,7 @@ function parseExecutions(
         "Account",
         "Acct",
         "Account Number",
-      ]) || "DEFAULT";
+      ]) || (broker === "Alpaca" ? PAPER_ACCOUNT : "DEFAULT");
 
     const orderId = getValue(row, [
       "Cloid",
@@ -1020,7 +1022,7 @@ function buildTrades(
 }
 
 export default function CSVImport() {
-  const { trades, addTrades, storageLoaded, syncing } = useTrades();
+  const { allTrades: trades, addTrades, setView, storageLoaded, syncing } = useTrades();
 
   const [commission, setCommission] =
     useState<CommissionSettings>(DEFAULT_COMMISSION);
@@ -1187,6 +1189,10 @@ export default function CSVImport() {
       commissionNotes.push(
         "Commissions and fees come from Schwab (exact amounts per execution)."
       );
+    } else if (brokerType === "Alpaca") {
+      commissionNotes.push(
+        "Alpaca charges no commission on stock trades, so none is applied."
+      );
     } else {
       // Files without their own commission (DAS exports) use the rate
       // saved in Settings > Commissions & Fees.
@@ -1251,7 +1257,7 @@ export default function CSVImport() {
       }
     }
 
-    if (multiDay) {
+    if (multiDay || brokerType === "Alpaca") {
       const stillOpen = builtTrades.filter((trade) => trade.open);
       builtTrades = builtTrades.filter((trade) => !trade.open);
       builtWarnings = builtWarnings.filter(
@@ -1475,6 +1481,9 @@ export default function CSVImport() {
         `${result.skipped} duplicate(s) skipped.`
     );
 
+    // Show practice trades right away: they are hidden under Real accounts.
+    if (newTrades.every(isPaperTrade)) setView("paper");
+
     setPreviewTrades([]);
     setPreviewReady(false);
     setFileName("");
@@ -1537,6 +1546,9 @@ export default function CSVImport() {
             </option>
             <option value="Schwab">
               Schwab (automatic)
+            </option>
+            <option value="Alpaca">
+              Alpaca Paper (practice)
             </option>
           </select>
         </div>

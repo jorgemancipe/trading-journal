@@ -58,7 +58,7 @@ function loadPlaybookNames(): Promise<string[]> {
 }
 
 export default function TradeReview({ trade }: { trade: Trade }) {
-  const { trades, reviewTrade } = useTrades();
+  const { allTrades: trades, reviewTrade } = useTrades();
   const [strategy, setStrategy] = useState(setupLabel(trade.strategy));
   const [grade, setGrade] = useState(trade.grade || "");
   const [notes, setNotes] = useState(trade.notes || "");

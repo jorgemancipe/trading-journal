@@ -1,5 +1,6 @@
 "use client";
 
+import BrokerSummary from "../trades/BrokerSummary";
 import EquityChart from "../trades/EquityChart";
 import MonthlyAnalysis from "../trades/MonthlyAnalysis";
 import CalendarHeatmap from "../trades/CalendarHeatmap";
@@ -20,6 +21,8 @@ export default function AnalyticsPage() {
             Analyze performance, equity, trading sessions, and consistency.
           </p>
         </div>
+
+        <BrokerSummary />
 
         <EquityChart />
 

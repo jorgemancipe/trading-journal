@@ -170,7 +170,7 @@ export default function DashboardPage() {
               Trading Dashboard
             </h1>
             <p className="mt-2 max-w-2xl text-sm leading-6 text-slate-400">
-              Account performance uses every cloud trade. R-based grading is
+              Performance uses the accounts selected above. R-based grading is
               calculated only when a trade contains a valid positive risk value.
             </p>
           </div>
@@ -185,13 +185,13 @@ export default function DashboardPage() {
           <MetricCard
             label="Total Trades"
             value={String(allTrades.length)}
-            detail="All account trades"
+            detail="Selected accounts"
             tone="neutral"
           />
           <MetricCard
             label="Net P&L"
             value={money(finalAll)}
-            detail="All account trades"
+            detail="Selected accounts"
             tone={positivePnl ? "positive" : "negative"}
           />
           <MetricCard

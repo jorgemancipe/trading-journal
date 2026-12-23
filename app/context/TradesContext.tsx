@@ -5,11 +5,21 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
   type ReactNode,
 } from "react";
 
+import {
+  DEFAULT_VIEW,
+  filterByView,
+  readView,
+  resolveView,
+  saveView,
+  subscribeView,
+} from "../../lib/accountView";
 import { riskFromStop } from "../../lib/risk";
 import { createClient } from "../../lib/supabase/client";
 
@@ -149,7 +159,13 @@ export type TradeMutationResult = {
 };
 
 type TradesContextType = {
+  // Trades of the accounts chosen in the account bar. Pages use this one.
   trades: Trade[];
+  // Every trade, whatever is chosen. For duplicate checks and totals by account.
+  allTrades: Trade[];
+  // See lib/accountView.ts.
+  view: string;
+  setView: (view: string) => void;
   storageLoaded: boolean;
   syncing: boolean;
   syncError: string | null;
@@ -470,8 +486,21 @@ export function TradesProvider({
 }: {
   children: ReactNode;
 }) {
-  const [trades, setTradesState] =
+  const [allTrades, setTradesState] =
     useState<Trade[]>([]);
+
+  const savedView = useSyncExternalStore(
+    subscribeView,
+    readView,
+    () => DEFAULT_VIEW
+  );
+
+  const view = resolveView(savedView, allTrades);
+
+  const trades = useMemo(
+    () => filterByView(allTrades, view),
+    [allTrades, view]
+  );
 
   const [storageLoaded, setStorageLoaded] =
     useState(false);
@@ -1481,6 +1510,9 @@ export function TradesProvider({
     <TradesContext.Provider
       value={{
         trades,
+        allTrades,
+        view,
+        setView: saveView,
         storageLoaded,
         syncing,
         syncError,

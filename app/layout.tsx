@@ -1,6 +1,7 @@
 import type { Metadata, Viewport } from "next";
 import "./globals.css";
 
+import AccountBar from "./components/AccountBar";
 import Sidebar from "./components/Sidebar";
 import { TradesProvider } from "./context/TradesContext";
 
@@ -32,6 +33,7 @@ export default function RootLayout({
             <Sidebar />
 
             <main className="min-w-0 flex-1">
+              <AccountBar />
               {children}
             </main>
           </div>

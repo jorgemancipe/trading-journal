@@ -342,10 +342,11 @@ export default function SettingsPage() {
           <p className="mt-1 text-sm text-slate-400">
             Current broker import support in this project.
           </p>
-          <div className="mt-5 grid grid-cols-1 gap-4 md:grid-cols-3">
+          <div className="mt-5 grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-4">
             <StatusCard label="DAS Trader" value="CSV Import" />
             <StatusCard label="Thinkorswim" value="CSV Import" />
             <StatusCard label="IBKR" value="CSV Import" />
+            <StatusCard label="Alpaca Paper (practice)" value="CSV Import" />
           </div>
         </section>
 
