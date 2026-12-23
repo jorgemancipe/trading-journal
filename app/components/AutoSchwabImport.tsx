@@ -141,8 +141,8 @@ export default function AutoSchwabImport() {
       role="status"
       className={`flex items-start justify-between gap-4 border-b px-6 py-3 text-sm ${
         notice.good
-          ? "border-emerald-500/20 bg-emerald-500/10 text-emerald-200"
-          : "border-amber-500/30 bg-amber-500/10 text-amber-200"
+          ? "border-emerald-900 bg-emerald-950 text-emerald-200"
+          : "border-amber-900 bg-amber-950 text-amber-200"
       }`}
     >
       <p>{notice.text}</p>
