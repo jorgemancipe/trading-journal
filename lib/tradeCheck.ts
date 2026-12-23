@@ -77,7 +77,10 @@ export function findMiscalculated(trades: Trade[]): { trade: Trade; gross: numbe
  * bought, at the same average price.
  */
 export function findReplaced(trades: Trade[]): { trade: Trade; by: Trade[] }[] {
-  const built = trades.filter((trade) => trade.source === "BUILT_FROM_EXECUTIONS");
+  // The July importer labelled unfinished trades differently.
+  const built = trades.filter(
+    (trade) => trade.source === "BUILT_FROM_EXECUTIONS" || trade.source === "OPEN_POSITION_FROM_EXECUTIONS"
+  );
   const isShort = (trade: Trade) =>
     ["SHORT", "SELL"].includes(String(trade.direction || trade.side || "").toUpperCase());
   const dayKey = (trade: Trade) =>
