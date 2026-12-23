@@ -84,6 +84,49 @@ function downloadJson(fileName: string, payload: unknown) {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
+/** Reads everything, downloads the file, and returns how many rows it holds. */
+export async function downloadFullBackup(
+  onStatus: (message: string) => void
+): Promise<Record<TableName, number>> {
+  const supabase = createClient();
+  const {
+    data: { user },
+    error: userError,
+  } = await supabase.auth.getUser();
+
+  if (userError || !user) {
+    throw new Error("Please sign in again before downloading a backup.");
+  }
+
+  const tables = {} as Record<TableName, Row[]>;
+
+  for (const table of TABLES) {
+    onStatus(`Reading ${table.name.replace("_", " ")}...`);
+    tables[table.name] = await fetchAllRows(
+      supabase,
+      table.name,
+      table.order,
+      user.id
+    );
+  }
+
+  const now = new Date();
+  const counts = Object.fromEntries(
+    TABLES.map((table) => [table.name, tables[table.name].length])
+  ) as Record<TableName, number>;
+
+  downloadJson(`edgelog-backup-${localDateStamp(now)}.json`, {
+    app: "EdgeLog",
+    backupVersion: 1,
+    exportedAt: now.toISOString(),
+    account: { email: user.email ?? null, userId: user.id },
+    counts,
+    tables,
+  });
+
+  return counts;
+}
+
 export default function BackupPanel() {
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState("");
@@ -95,41 +138,7 @@ export default function BackupPanel() {
     setStatus("Preparing backup...");
 
     try {
-      const supabase = createClient();
-      const {
-        data: { user },
-        error: userError,
-      } = await supabase.auth.getUser();
-
-      if (userError || !user) {
-        throw new Error("Please sign in again before downloading a backup.");
-      }
-
-      const tables = {} as Record<TableName, Row[]>;
-
-      for (const table of TABLES) {
-        setStatus(`Reading ${table.name.replace("_", " ")}...`);
-        tables[table.name] = await fetchAllRows(
-          supabase,
-          table.name,
-          table.order,
-          user.id
-        );
-      }
-
-      const now = new Date();
-      const counts = Object.fromEntries(
-        TABLES.map((table) => [table.name, tables[table.name].length])
-      ) as Record<TableName, number>;
-
-      downloadJson(`edgelog-backup-${localDateStamp(now)}.json`, {
-        app: "EdgeLog",
-        backupVersion: 1,
-        exportedAt: now.toISOString(),
-        account: { email: user.email ?? null, userId: user.id },
-        counts,
-        tables,
-      });
+      const counts = await downloadFullBackup(setStatus);
 
       setStatus(
         `Backup downloaded: ${plural(counts.trades, "trade", "trades")}, ${plural(

@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { createClient } from "../../lib/supabase/client";
 import BackupPanel from "./BackupPanel";
 import RestorePanel from "./RestorePanel";
+import DataCheckPanel from "./DataCheckPanel";
 import CommissionPanel from "./CommissionPanel";
 import SchwabPanel from "./SchwabPanel";
 
@@ -353,6 +354,8 @@ export default function SettingsPage() {
         <SchwabPanel />
 
         <CommissionPanel />
+
+        <DataCheckPanel />
 
         <BackupPanel />
 

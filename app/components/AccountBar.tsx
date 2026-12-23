@@ -2,7 +2,7 @@
 
 import { usePathname } from "next/navigation";
 
-import { brokerName, isPaperTrade, realBrokers } from "../../lib/accountView";
+import { brokerName, brokersIn, isPaperTrade, paperName } from "../../lib/accountView";
 import { useTrades } from "../context/TradesContext";
 
 const PAGES = ["/dashboard", "/trades", "/journal", "/analytics", "/playbooks"];
@@ -18,12 +18,14 @@ export default function AccountBar() {
 
   const paperCount = allTrades.filter(isPaperTrade).length;
   const realCount = allTrades.length - paperCount;
-  const brokers = realBrokers(allTrades);
   const inReal = view === "real" || view.startsWith("real:");
+  const inPaper = view === "paper" || view.startsWith("paper:");
+  const group = inPaper ? "paper" : "real";
+  const brokers = brokersIn(allTrades, inPaper);
 
   const accounts = [
     { id: "real", label: "Real accounts", count: realCount, active: inReal },
-    { id: "paper", label: "Alpaca Paper", count: paperCount, active: view === "paper" },
+    { id: "paper", label: "Practice", count: paperCount, active: inPaper },
     { id: "all", label: "All", count: allTrades.length, active: view === "all" },
   ];
 
@@ -52,11 +54,11 @@ export default function AccountBar() {
           ))}
         </div>
 
-        {inReal && brokers.length > 0 && (
+        {(inReal || inPaper) && brokers.length > 0 && (
           <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Broker">
-            <span className="text-sm text-slate-400">Broker</span>
-            {[{ key: "", count: realCount }, ...brokers].map((item) => {
-              const id = item.key ? `real:${item.key}` : "real";
+            <span className="text-sm text-slate-400">{inPaper ? "Account" : "Broker"}</span>
+            {[{ key: "", count: 0 }, ...brokers].map((item) => {
+              const id = item.key ? `${group}:${item.key}` : group;
               const active = view === id;
               return (
                 <button
@@ -70,7 +72,7 @@ export default function AccountBar() {
                       : "border-slate-700 text-slate-300 hover:border-slate-500 hover:text-white"
                   }`}
                 >
-                  {item.key ? brokerName(item.key) : "All brokers"}
+                  {!item.key ? (inPaper ? "All practice" : "All brokers") : inPaper ? paperName(item.key) : brokerName(item.key)}
                   {item.key && <span className="ml-2 opacity-70">{item.count}</span>}
                 </button>
               );
@@ -78,7 +80,7 @@ export default function AccountBar() {
           </div>
         )}
 
-        {view === "paper" && (
+        {inPaper && (
           <p className="text-sm text-amber-200">Practice trades. Not real money.</p>
         )}
         {view === "all" && paperCount > 0 && (

@@ -20,6 +20,7 @@ import {
   saveView,
   subscribeView,
 } from "../../lib/accountView";
+import { findExtraCopies, findMiscalculated } from "../../lib/tradeCheck";
 import { riskFromStop } from "../../lib/risk";
 import { createClient } from "../../lib/supabase/client";
 
@@ -158,6 +159,11 @@ export type TradeMutationResult = {
   error?: string;
 };
 
+export type FixTradesResult = TradeMutationResult & {
+  removed: number;
+  corrected: number;
+};
+
 type TradesContextType = {
   // Trades of the accounts chosen in the account bar. Pages use this one.
   trades: Trade[];
@@ -192,6 +198,10 @@ type TradesContextType = {
   deleteTrade: (
     tradeId: string
   ) => Promise<TradeMutationResult>;
+
+  // Settings > Trade check. Removes extra copies and corrects miscalculated
+  // profit. It works out the list again itself, so nothing else can be changed.
+  fixTrades: () => Promise<FixTradesResult>;
 
   setTrades: (trades: Trade[]) => void;
 
@@ -1472,6 +1482,85 @@ export function TradesProvider({
     ]
   );
 
+  const fixTrades = useCallback(async (): Promise<FixTradesResult> => {
+    let removed = 0;
+    let corrected = 0;
+
+    if (!storageLoaded || !activeUserId.current) {
+      return { success: false, removed, corrected, error: "Trading records are not ready." };
+    }
+    if (busyRef.current) {
+      return { success: false, removed, corrected, error: "Another database operation is in progress." };
+    }
+
+    busyRef.current = true;
+    setSyncing(true);
+    const expectedUserId = activeUserId.current;
+
+    const show = (nextTrades: Trade[]) => {
+      setVisibleTrades(nextTrades);
+      saveLocalSnapshot(expectedUserId, nextTrades);
+    };
+
+    try {
+      const supabase = createClient();
+      const {
+        data: { user },
+        error: userError,
+      } = await supabase.auth.getUser();
+      if (userError || !user || user.id !== expectedUserId) {
+        throw new Error("Authentication changed. Nothing more was changed.");
+      }
+
+      const extraIds = findExtraCopies(tradesRef.current).map((item) => String(item.extra.id));
+      for (let i = 0; i < extraIds.length; i += 50) {
+        const batch = extraIds.slice(i, i + 50);
+        const { data, error } = await supabase
+          .from("trades")
+          .delete()
+          .in("id", batch)
+          .eq("user_id", user.id)
+          .select("id");
+        if (error) throw error;
+        const gone = new Set((data || []).map((row) => String(row.id)));
+        removed += gone.size;
+        if (activeUserId.current !== user.id) throw new Error("Account changed. Refresh EdgeLog.");
+        show(tradesRef.current.filter((trade) => !gone.has(String(trade.id))));
+        if (gone.size !== batch.length) {
+          throw new Error("Supabase did not confirm every removal. Refresh EdgeLog and check again.");
+        }
+      }
+
+      for (const item of findMiscalculated(tradesRef.current)) {
+        const { data, error } = await supabase
+          .from("trades")
+          .update({ gross_profit: item.gross, profit: item.net })
+          .eq("id", String(item.trade.id))
+          .eq("user_id", user.id)
+          .select("*");
+        if (error) throw error;
+        const rows = (data || []) as CloudTradeRow[];
+        if (rows.length !== 1) throw new Error("Supabase did not confirm a correction. Refresh EdgeLog and check again.");
+        if (activeUserId.current !== user.id) throw new Error("Account changed. Refresh EdgeLog.");
+        const confirmed = cloudRowToTrade(rows[0]);
+        show(tradesRef.current.map((trade) => (String(trade.id) === String(confirmed.id) ? confirmed : trade)));
+        corrected++;
+      }
+
+      return { success: true, removed, corrected };
+    } catch (error) {
+      const message =
+        error && typeof error === "object" && "message" in error
+          ? String((error as { message: unknown }).message)
+          : "Unknown error.";
+      console.error("Trade check failed:", error);
+      return { success: false, removed, corrected, error: message };
+    } finally {
+      busyRef.current = false;
+      setSyncing(false);
+    }
+  }, [storageLoaded, setVisibleTrades, saveLocalSnapshot]);
+
   function addTrade(trade: Trade) {
     void addTrades([trade]).then(
       (result) => {
@@ -1522,6 +1611,7 @@ export function TradesProvider({
         updateTrade,
         reviewTrade,
         deleteTrade,
+        fixTrades,
         setTrades,
         clearTrades,
       }}

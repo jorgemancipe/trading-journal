@@ -945,11 +945,16 @@ function buildTrades(
             remaining * execution.price;
 
           position.entryQuantity += remaining;
-          position.quantity += remaining;
 
+          // Average cost of the shares still held. Shares already sold must
+          // not count again, or the profit is wrong after selling part of a
+          // position and then adding to it.
           position.averageEntry =
-            position.entryValue /
-            position.entryQuantity;
+            (position.averageEntry * position.quantity +
+              execution.price * remaining) /
+            (position.quantity + remaining);
+
+          position.quantity += remaining;
 
           position.commission +=
             execution.commission * fraction;
