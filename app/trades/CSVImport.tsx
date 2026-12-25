@@ -12,7 +12,7 @@ import {
   loadCommissionSettings,
   type CommissionSettings,
 } from "../../lib/commissionSettings";
-import { isPaperTrade } from "../../lib/accountView";
+import { isPaperTrade, PAPER_ACCOUNT, XSP_ACCOUNT } from "../../lib/accountView";
 import { savedFromDasFile, schwabToExecutions } from "../../lib/schwab/autoImport";
 import { scannerExecutions, useScanner } from "../../lib/schwab/scanner";
 import {
@@ -60,6 +60,10 @@ export default function CSVImport() {
 
   const [brokerType, setBrokerType] =
     useState<BrokerType>("DAS");
+
+  // Which of the two Alpaca paper accounts the file is from.
+  const [alpacaAccount, setAlpacaAccount] =
+    useState(PAPER_ACCOUNT);
 
   const [tradingDate, setTradingDate] =
     useState(() => defaultTradingDate());
@@ -207,9 +211,9 @@ export default function CSVImport() {
     parsed: ParseResult,
     brokerCosts: boolean
   ) {
-    // Broker imports (Schwab) cover a date range: match positions across
+    // Schwab and Alpaca files can cover several days: match positions across
     // days and save only finished trades.
-    const multiDay = brokerCosts;
+    const multiDay = brokerCosts || brokerType === "Alpaca";
     const commissionNotes: string[] = [];
 
     if (brokerCosts) {
@@ -218,7 +222,7 @@ export default function CSVImport() {
       );
     } else if (brokerType === "Alpaca") {
       commissionNotes.push(
-        "Alpaca charges no commission on stock trades, so none is applied."
+        "No commission is applied to Alpaca practice trades."
       );
     } else {
       // Files without their own commission (DAS exports) use the rate
@@ -284,7 +288,7 @@ export default function CSVImport() {
       }
     }
 
-    if (multiDay || brokerType === "Alpaca") {
+    if (multiDay) {
       const stillOpen = builtTrades.filter((trade) => trade.open);
       builtTrades = builtTrades.filter((trade) => !trade.open);
       builtWarnings = builtWarnings.filter(
@@ -317,7 +321,7 @@ export default function CSVImport() {
     if (!builtTrades.length) {
       setMessage(
         multiDay
-          ? "No finished trades to import in this date range."
+          ? "No finished trades to import."
           : "No valid trades could be built from these executions."
       );
     } else {
@@ -345,7 +349,8 @@ export default function CSVImport() {
       const parsed = parseExecutions(
         text,
         brokerType,
-        tradingDate
+        tradingDate,
+        brokerType === "Alpaca" ? alpacaAccount : undefined
       );
 
       showPreview(parsed, false);
@@ -537,11 +542,15 @@ export default function CSVImport() {
 
           <select
             id="broker-source"
-            value={brokerType}
+            value={brokerType === "Alpaca" ? alpacaAccount : brokerType}
             onChange={(event) => {
-              setBrokerType(
-                event.target.value as BrokerType
-              );
+              const value = event.target.value;
+              if (value === PAPER_ACCOUNT || value === XSP_ACCOUNT) {
+                setBrokerType("Alpaca");
+                setAlpacaAccount(value);
+              } else {
+                setBrokerType(value as BrokerType);
+              }
               resetPreview();
             }}
             className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-900 p-3 text-white"
@@ -556,8 +565,11 @@ export default function CSVImport() {
             <option value="Schwab">
               Schwab (no file needed)
             </option>
-            <option value="Alpaca">
-              Alpaca Paper (practice)
+            <option value={PAPER_ACCOUNT}>
+              Alpaca Paper Day Trading (practice)
+            </option>
+            <option value={XSP_ACCOUNT}>
+              Alpaca Paper XSP Spreads (practice)
             </option>
           </select>
         </div>

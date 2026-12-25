@@ -67,7 +67,7 @@ export function parseTradeTime(value: string | undefined | null): {
  */
 export function chartSymbol(symbol: string): { symbol: string; isOption: boolean } {
   const text = String(symbol || "").trim().toUpperCase();
-  const option = text.match(/^([A-Z.]+)\s\d{2}\/\d{2}\/\d{2}\s[\d.]+[CP]$/);
+  const option = text.match(/^([A-Z.]+)\s\d{2}\/\d{2}\/\d{2}\s[\d.]+(?:\/[\d.]+)?[CP]$/);
   return option ? { symbol: option[1], isOption: true } : { symbol: text, isOption: false };
 }
 

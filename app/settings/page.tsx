@@ -347,7 +347,7 @@ export default function SettingsPage() {
             <StatusCard label="DAS Trader" value="CSV Import" />
             <StatusCard label="Thinkorswim" value="CSV Import" />
             <StatusCard label="IBKR" value="CSV Import" />
-            <StatusCard label="Alpaca Paper (practice)" value="CSV Import" />
+            <StatusCard label="Alpaca Paper (2 practice accounts)" value="CSV Import" />
           </div>
         </section>
 

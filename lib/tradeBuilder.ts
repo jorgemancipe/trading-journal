@@ -207,9 +207,17 @@ export function decodeDasOption(symbol: string): string | null {
   }`;
 }
 
-/** True for option names like "AMD 01/15/27 530C". */
+/** True for names like "AMD 01/15/27 530C", or a spread: "XSP 12/31/26 735/725P". */
 export function isOptionName(symbol: string): boolean {
-  return /\s\d{2}\/\d{2}\/\d{2}\s[\d.]+[CP]$/.test(symbol);
+  return /\s\d{2}\/\d{2}\/\d{2}\s[\d.]+(?:\/[\d.]+)?[CP]$/.test(symbol);
+}
+
+/** Standard option symbols (Alpaca): "XSP261231P00735000" -> "XSP 12/31/26 735P". */
+export function decodeOccOption(symbol: string): string | null {
+  const match = symbol.match(/^([A-Z]{1,6})\s*(\d{2})(\d{2})(\d{2})([CP])(\d{8})$/);
+  if (!match) return null;
+  const [, root, yy, mm, dd, kind, strike] = match;
+  return `${root} ${mm}/${dd}/${yy} ${Number(strike) / 1000}${kind}`;
 }
 
 export function detectSeparator(text: string): string {
@@ -522,7 +530,9 @@ export function crossSourceIdentity(trade: Trade): string {
 export function parseExecutions(
   text: string,
   broker: BrokerType,
-  tradingDate: string
+  tradingDate: string,
+  /** Used when the file has no account column. */
+  defaultAccount = broker === "Alpaca" ? PAPER_ACCOUNT : "DEFAULT"
 ): ParseResult {
   const warnings: string[] = [];
   const executions: Execution[] = [];
@@ -629,6 +639,9 @@ export function parseExecutions(
 
       symbol = optionName;
       multiplier = 100;
+    } else if (broker === "Alpaca") {
+      symbol = decodeOccOption(symbol) || symbol;
+      if (isOptionName(symbol)) multiplier = 100;
     }
 
     if (
@@ -661,7 +674,7 @@ export function parseExecutions(
         "Account",
         "Acct",
         "Account Number",
-      ]) || (broker === "Alpaca" ? PAPER_ACCOUNT : "DEFAULT");
+      ]) || defaultAccount;
 
     const orderId = getValue(row, [
       "Cloid",
