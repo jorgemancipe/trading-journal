@@ -6,6 +6,8 @@
  *   "paper"         every practice account
  *   "paper:DAS"     practice, one account only (DAS Paper, Alpaca day trading,
  *                   Alpaca XSP spreads)
+ *   "real:SCHWAB:SCHWAB-1234"
+ *                   one account of a broker (also works for practice)
  *   "all"           everything together
  *
  * A trade is practice when its account name contains the word "paper", or is
@@ -64,14 +66,53 @@ export function paperName(key: string): string {
   return key === "DAS" ? "DAS Paper" : `${brokerName(key)} Paper`;
 }
 
+/** Account number or name as saved; "DEFAULT" when the trade has none. */
+export function accountId(trade: TradeSource): string {
+  return String(trade.account || "").trim().toUpperCase() || "DEFAULT";
+}
+
+/**
+ * What to call a broker's accounts: the user's own name, otherwise "...1234"
+ * (longer if two would look the same). `names` is keyed "BROKER|ACCOUNT".
+ */
+function accountLabels(
+  ids: string[],
+  broker: string,
+  names: Record<string, string>
+): Map<string, string> {
+  const short = (id: string, length: number) => {
+    if (id === "DEFAULT") return "No account number";
+    const digits = id.match(/\d{4,}$/)?.[0];
+    return digits && id.length > length ? `...${id.slice(-length)}` : id;
+  };
+  const labels = ids.map((id) => names[`${broker}|${id}`] || short(id, 4));
+  return new Map(
+    ids.map((id, index) => {
+      const label = labels[index];
+      const repeated = labels.filter((other) => other === label).length > 1;
+      const named = Boolean(names[`${broker}|${id}`]);
+      return [id, !repeated ? label : named ? `${label} (${id})` : id];
+    })
+  );
+}
+
+/** "real:SCHWAB:SCHWAB-1234" -> its three parts. */
+function viewParts(view: string) {
+  const [group, broker = "", ...account] = view.split(":");
+  return { group, broker, account: account.join(":") };
+}
+
 export function filterByView<T extends TradeSource>(trades: T[], view: string): T[] {
   if (view === "all") return trades;
 
   const paper = view === "paper" || view.startsWith("paper:");
   const group = trades.filter((trade) => isPaperTrade(trade) === paper);
 
-  const broker = view.split(":")[1];
-  return broker ? group.filter((trade) => accountKey(trade) === broker) : group;
+  const { broker, account } = viewParts(view);
+  return group.filter(
+    (trade) =>
+      (!broker || accountKey(trade) === broker) && (!account || accountId(trade) === account)
+  );
 }
 
 /** Brokers with real trades, or practice accounts, most trades first. */
@@ -87,13 +128,37 @@ export function brokersIn(trades: TradeSource[], paper: boolean): { key: string;
     .sort((a, b) => b.count - a.count || a.key.localeCompare(b.key));
 }
 
+/** The accounts of one broker with trades, most trades first. */
+export function accountsIn(
+  trades: TradeSource[],
+  paper: boolean,
+  broker: string,
+  names: Record<string, string> = {}
+): { id: string; label: string; count: number }[] {
+  const counts = new Map<string, number>();
+  for (const trade of trades) {
+    if (isPaperTrade(trade) !== paper || accountKey(trade) !== broker) continue;
+    const id = accountId(trade);
+    counts.set(id, (counts.get(id) || 0) + 1);
+  }
+  const labels = accountLabels([...counts.keys()], broker, names);
+  return [...counts]
+    .map(([id, count]) => ({ id, label: labels.get(id) || id, count }))
+    .sort((a, b) => b.count - a.count || a.id.localeCompare(b.id));
+}
+
 /** A saved broker that no longer has trades falls back to its whole group. */
 export function resolveView(view: string, trades: TradeSource[]): string {
   if (view === "all" || view === "paper" || view === "real") return view;
-  const [group, broker] = view.split(":");
+  const { group, broker, account } = viewParts(view);
   if (broker && (group === "real" || group === "paper")) {
     const known = brokersIn(trades, group === "paper").some((item) => item.key === broker);
-    return known ? view : group;
+    if (!known) return group;
+    if (!account) return view;
+    const accounts = accountsIn(trades, group === "paper", broker);
+    return accounts.length > 1 && accounts.some((item) => item.id === account)
+      ? view
+      : `${group}:${broker}`;
   }
   return DEFAULT_VIEW;
 }

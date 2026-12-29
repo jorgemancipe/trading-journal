@@ -1,8 +1,9 @@
 "use client";
 
-import { useMemo } from "react";
+import { Fragment, useMemo } from "react";
 
-import { brokerKey, brokerName, isPaperTrade } from "../../lib/accountView";
+import { useAccountNames } from "../../lib/accountNames";
+import { accountId, accountsIn, brokerKey, brokerName, isPaperTrade } from "../../lib/accountView";
 import { useTrades, type Trade } from "../context/TradesContext";
 
 function money(value: number) {
@@ -27,9 +28,10 @@ function summarize(trades: Trade[]) {
   };
 }
 
-/** Real accounts side by side, one row per broker. Practice is never included. */
+/** Real accounts side by side, by broker and account. Practice is never included. */
 export default function BrokerSummary() {
   const { allTrades, view, setView } = useTrades();
+  const names = useAccountNames();
 
   const { rows, total } = useMemo(() => {
     const real = allTrades.filter((trade) => !isPaperTrade(trade));
@@ -40,11 +42,25 @@ export default function BrokerSummary() {
     }
     return {
       rows: [...groups]
-        .map(([key, trades]) => ({ key, ...summarize(trades) }))
+        .map(([key, trades]) => {
+          const accounts = accountsIn(trades, false, key, names);
+          return {
+            key,
+            ...summarize(trades),
+            accounts:
+              accounts.length > 1
+                ? accounts.map(({ id, label }) => ({
+                    id,
+                    label,
+                    ...summarize(trades.filter((trade) => accountId(trade) === id)),
+                  }))
+                : [],
+          };
+        })
         .sort((a, b) => b.trades - a.trades),
       total: summarize(real),
     };
-  }, [allTrades]);
+  }, [allTrades, names]);
 
   if (!(view === "real" || view.startsWith("real:")) || rows.length === 0) return null;
 
@@ -65,7 +81,7 @@ export default function BrokerSummary() {
     <section className="rounded-2xl border border-slate-800 bg-slate-900 p-6">
       <h2 className="text-xl font-semibold text-white">Real accounts by broker</h2>
       <p className="mt-1 text-sm text-slate-400">
-        Click a broker to see only its trades on every page.
+        Click a broker or an account to see only its trades on every page.
       </p>
       <div className="mt-4 overflow-x-auto">
         <table className="w-full min-w-[640px] text-sm text-slate-200">
@@ -84,7 +100,8 @@ export default function BrokerSummary() {
             {rows.map((row) => {
               const id = `real:${row.key}`;
               return (
-                <tr key={row.key} className={`border-b border-slate-800 ${view === id ? "bg-emerald-400/10" : ""}`}>
+                <Fragment key={row.key}>
+                <tr className={`border-b border-slate-800 ${view === id ? "bg-emerald-400/10" : ""}`}>
                   <td className="px-3 py-3">
                     <button
                       type="button"
@@ -96,6 +113,27 @@ export default function BrokerSummary() {
                   </td>
                   {cells(row)}
                 </tr>
+                {row.accounts.map((account) => {
+                  const accountView = `${id}:${account.id}`;
+                  return (
+                    <tr
+                      key={accountView}
+                      className={`border-b border-slate-800 text-slate-300 ${view === accountView ? "bg-emerald-400/10" : ""}`}
+                    >
+                      <td className="py-2 pl-8 pr-3">
+                        <button
+                          type="button"
+                          onClick={() => setView(view === accountView ? id : accountView)}
+                          className="text-emerald-300 hover:underline"
+                        >
+                          {account.label}
+                        </button>
+                      </td>
+                      {cells(account)}
+                    </tr>
+                  );
+                })}
+                </Fragment>
               );
             })}
             <tr className="font-semibold">

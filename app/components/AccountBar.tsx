@@ -2,7 +2,8 @@
 
 import { usePathname } from "next/navigation";
 
-import { brokerName, brokersIn, isPaperTrade, paperName } from "../../lib/accountView";
+import { useAccountNames } from "../../lib/accountNames";
+import { accountsIn, brokerName, brokersIn, isPaperTrade, paperName } from "../../lib/accountView";
 import { useTrades } from "../context/TradesContext";
 
 const PAGES = ["/dashboard", "/trades", "/journal", "/analytics", "/playbooks"];
@@ -11,6 +12,7 @@ const PAGES = ["/dashboard", "/trades", "/journal", "/analytics", "/playbooks"];
 export default function AccountBar() {
   const pathname = usePathname();
   const { allTrades, view, setView, storageLoaded } = useTrades();
+  const names = useAccountNames();
 
   if (!PAGES.some((page) => pathname === page || pathname.startsWith(`${page}/`))) {
     return null;
@@ -22,6 +24,10 @@ export default function AccountBar() {
   const inPaper = view === "paper" || view.startsWith("paper:");
   const group = inPaper ? "paper" : "real";
   const brokers = brokersIn(allTrades, inPaper);
+  // Only when a broker is chosen and it has more than one account.
+  const broker = inReal || inPaper ? view.split(":")[1] || "" : "";
+  const brokerAccounts = broker ? accountsIn(allTrades, inPaper, broker, names) : [];
+  const nameOf = inPaper ? paperName : brokerName;
 
   const accounts = [
     { id: "real", label: "Real accounts", count: realCount, active: inReal },
@@ -59,7 +65,7 @@ export default function AccountBar() {
             <span className="text-sm text-slate-400">{inPaper ? "Account" : "Broker"}</span>
             {[{ key: "", count: 0 }, ...brokers].map((item) => {
               const id = item.key ? `${group}:${item.key}` : group;
-              const active = view === id;
+              const active = item.key ? view === id || view.startsWith(`${id}:`) : view === id;
               return (
                 <button
                   key={id}
@@ -74,6 +80,33 @@ export default function AccountBar() {
                 >
                   {!item.key ? (inPaper ? "All practice" : "All brokers") : inPaper ? paperName(item.key) : brokerName(item.key)}
                   {item.key && <span className="ml-2 opacity-70">{item.count}</span>}
+                </button>
+              );
+            })}
+          </div>
+        )}
+
+        {brokerAccounts.length > 1 && (
+          <div className="flex flex-wrap items-center gap-2" role="group" aria-label={`${nameOf(broker)} accounts`}>
+            <span className="text-sm text-slate-400">Account</span>
+            {[{ id: "", label: `All ${nameOf(broker)}`, count: 0 }, ...brokerAccounts].map((item) => {
+              const id = item.id ? `${group}:${broker}:${item.id}` : `${group}:${broker}`;
+              const active = view === id;
+              return (
+                <button
+                  key={id}
+                  type="button"
+                  title={item.id || undefined}
+                  aria-pressed={active}
+                  onClick={() => setView(id)}
+                  className={`rounded-lg border px-3 py-1 text-sm transition-colors ${
+                    active
+                      ? "border-emerald-400 text-emerald-300"
+                      : "border-slate-700 text-slate-300 hover:border-slate-500 hover:text-white"
+                  }`}
+                >
+                  {item.label}
+                  {item.id && <span className="ml-2 opacity-70">{item.count}</span>}
                 </button>
               );
             })}

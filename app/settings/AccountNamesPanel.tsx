@@ -1,0 +1,113 @@
+"use client";
+
+import { useMemo, useState } from "react";
+
+import { MAX_NAME, nameKey, saveAccountNames, useAccountNames } from "../../lib/accountNames";
+import { accountsIn, brokerName, brokersIn, paperName } from "../../lib/accountView";
+import { useTrades } from "../context/TradesContext";
+
+/** Lets the user name each account. Only the name shown changes. */
+export default function AccountNamesPanel() {
+  const { allTrades, storageLoaded } = useTrades();
+  const names = useAccountNames();
+  const [edits, setEdits] = useState<Record<string, string>>({});
+  const [saving, setSaving] = useState(false);
+  const [status, setStatus] = useState("");
+  const [error, setError] = useState("");
+
+  const accounts = useMemo(
+    () =>
+      [false, true].flatMap((paper) =>
+        brokersIn(allTrades, paper)
+          // The two Alpaca practice accounts already have fixed names.
+          .filter(({ key }) => !(paper && key.startsWith("ALPACA")))
+          .flatMap(({ key }) =>
+            accountsIn(allTrades, paper, key).map((account) => ({
+              ...account,
+              key: nameKey(key, account.id),
+              broker: paper ? paperName(key) : brokerName(key),
+            }))
+          )
+      ),
+    [allTrades]
+  );
+
+  async function save() {
+    setSaving(true);
+    setStatus("");
+    setError("");
+    try {
+      await saveAccountNames({ ...names, ...edits });
+      setEdits({});
+      setStatus("Account names saved.");
+    } catch {
+      setError("Could not save. Please try again.");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <section className="rounded-2xl border border-slate-800 bg-slate-900 p-6">
+      <h2 className="text-xl font-semibold">Account names</h2>
+      <p className="mt-1 text-sm text-slate-400">
+        Give each account a name you will recognize. Only the name shown
+        changes: your trades and account numbers stay the same. Leave it empty
+        to show the number. An account appears here after its first import.
+      </p>
+
+      {accounts.length === 0 ? (
+        <p className="mt-5 text-sm text-slate-400">
+          {storageLoaded ? "No accounts yet." : "Loading accounts..."}
+        </p>
+      ) : (
+        <>
+          <div className="mt-5 grid grid-cols-1 gap-4 md:grid-cols-3">
+            {accounts.map((account) => (
+              <div key={account.key} className="rounded-xl border border-slate-800 bg-slate-950 p-4">
+                <label htmlFor={`name-${account.key}`} className="font-semibold text-slate-100">
+                  {account.broker} {account.label}
+                </label>
+                <p className="mt-1 text-xs text-slate-500">
+                  {account.count} trade{account.count === 1 ? "" : "s"}
+                </p>
+                <input
+                  id={`name-${account.key}`}
+                  value={edits[account.key] ?? names[account.key] ?? ""}
+                  maxLength={MAX_NAME}
+                  disabled={saving}
+                  placeholder="Example: Day trading"
+                  onChange={(event) => {
+                    const { value } = event.target;
+                    setStatus("");
+                    setEdits((previous) => ({ ...previous, [account.key]: value }));
+                  }}
+                  className="mt-3 w-full rounded-lg border border-slate-700 bg-slate-900 p-3 text-white disabled:opacity-60"
+                />
+              </div>
+            ))}
+          </div>
+          <button
+            type="button"
+            onClick={() => void save()}
+            disabled={saving || Object.keys(edits).length === 0}
+            className="mt-5 rounded-xl bg-emerald-500 px-5 py-3 font-semibold text-slate-950 transition hover:bg-emerald-400 disabled:cursor-not-allowed disabled:opacity-60"
+          >
+            {saving ? "Saving..." : "Save Account Names"}
+          </button>
+        </>
+      )}
+
+      {status && (
+        <div role="status" className="mt-4 rounded-xl border border-emerald-500/20 bg-emerald-500/10 p-3 text-sm text-emerald-300">
+          {status}
+        </div>
+      )}
+      {error && (
+        <div role="alert" className="mt-4 rounded-xl border border-red-500/30 bg-red-500/10 p-3 text-sm text-red-300">
+          {error}
+        </div>
+      )}
+    </section>
+  );
+}

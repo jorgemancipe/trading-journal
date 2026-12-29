@@ -5,6 +5,7 @@ import { createClient } from "../../lib/supabase/client";
 import BackupPanel from "./BackupPanel";
 import RestorePanel from "./RestorePanel";
 import DataCheckPanel from "./DataCheckPanel";
+import AccountNamesPanel from "./AccountNamesPanel";
 import CommissionPanel from "./CommissionPanel";
 import SchwabPanel from "./SchwabPanel";
 
@@ -352,6 +353,8 @@ export default function SettingsPage() {
         </section>
 
         <SchwabPanel />
+
+        <AccountNamesPanel />
 
         <CommissionPanel />
 

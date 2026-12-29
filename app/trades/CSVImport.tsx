@@ -12,7 +12,8 @@ import {
   loadCommissionSettings,
   type CommissionSettings,
 } from "../../lib/commissionSettings";
-import { isPaperTrade, PAPER_ACCOUNT, XSP_ACCOUNT } from "../../lib/accountView";
+import { MAX_NAME, useAccountNames } from "../../lib/accountNames";
+import { accountId, accountKey, accountsIn, isPaperTrade, PAPER_ACCOUNT, XSP_ACCOUNT } from "../../lib/accountView";
 import { savedFromDasFile, schwabToExecutions } from "../../lib/schwab/autoImport";
 import { scannerExecutions, useScanner } from "../../lib/schwab/scanner";
 import {
@@ -30,6 +31,9 @@ import {
   parseExecutions,
   buildTrades,
 } from "../../lib/tradeBuilder";
+
+/** Not a possible account name: longer than the field allows. */
+const NEW_ACCOUNT = "::new account, typed by the user::";
 
 export default function CSVImport() {
   const { allTrades: trades, addTrades, reviewTrade, setView, storageLoaded, syncing } = useTrades();
@@ -64,6 +68,22 @@ export default function CSVImport() {
   // Which of the two Alpaca paper accounts the file is from.
   const [alpacaAccount, setAlpacaAccount] =
     useState(PAPER_ACCOUNT);
+
+  // The account for files that have no account column.
+  const [accountChoice, setAccountChoice] = useState("");
+  const [newAccount, setNewAccount] = useState("");
+  const names = useAccountNames();
+
+  const savedAccounts = useMemo(
+    () =>
+      [false, true]
+        .flatMap((paper) => accountsIn(trades, paper, brokerType.toUpperCase(), names))
+        .filter((account) => account.id !== "DEFAULT"),
+    [trades, brokerType, names]
+  );
+
+  const accountLabel = (trade: Trade) =>
+    accountsIn([trade], isPaperTrade(trade), accountKey(trade), names)[0]?.label;
 
   const [tradingDate, setTradingDate] =
     useState(() => defaultTradingDate());
@@ -139,6 +159,8 @@ export default function CSVImport() {
       if (
         existingSourceKeys.has(sourceKey) ||
         existingTradeKeys.has(fingerprint) ||
+        // Imported earlier, before its account had a name.
+        existingTradeKeys.has(tradeIdentity({ ...trade, account: "DEFAULT" })) ||
         seenSourceKeys.has(sourceKey) ||
         seenTradeKeys.has(fingerprint) ||
         fromOtherSource
@@ -343,6 +365,13 @@ export default function CSVImport() {
       return;
     }
 
+    const chosen = (accountChoice === NEW_ACCOUNT ? newAccount : accountChoice).trim();
+
+    if (accountChoice === NEW_ACCOUNT && !chosen && brokerType !== "Alpaca") {
+      setMessage("Type a name for the new account first.");
+      return;
+    }
+
     try {
       const text = await file.text();
 
@@ -350,8 +379,18 @@ export default function CSVImport() {
         text,
         brokerType,
         tradingDate,
-        brokerType === "Alpaca" ? alpacaAccount : undefined
+        brokerType === "Alpaca" ? alpacaAccount : chosen || undefined
       );
+
+      if (
+        chosen &&
+        brokerType !== "Alpaca" &&
+        parsed.executions.some((item) => accountId(item) !== accountId({ account: chosen }))
+      ) {
+        parsed.warnings.unshift(
+          "This file has its own account numbers, so those are used instead of the account you chose. Check the Account column."
+        );
+      }
 
       showPreview(parsed, false);
     } catch (error) {
@@ -551,6 +590,7 @@ export default function CSVImport() {
               } else {
                 setBrokerType(value as BrokerType);
               }
+              setAccountChoice("");
               resetPreview();
             }}
             className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-900 p-3 text-white"
@@ -654,7 +694,51 @@ export default function CSVImport() {
             )}
           </div>
         ) : (
-          <div>
+          <div className="space-y-5">
+            {brokerType !== "Alpaca" && (
+              <div>
+                <label htmlFor="import-account" className="block text-sm text-slate-400">
+                  Account
+                </label>
+                <select
+                  id="import-account"
+                  value={accountChoice}
+                  onChange={(event) => {
+                    setAccountChoice(event.target.value);
+                    resetPreview();
+                  }}
+                  className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-900 p-3 text-white"
+                >
+                  <option value="">Use the account in the file</option>
+                  {savedAccounts.map((account) => (
+                    <option key={account.id} value={account.id}>
+                      {account.label}
+                    </option>
+                  ))}
+                  <option value={NEW_ACCOUNT}>New account...</option>
+                </select>
+                {accountChoice === NEW_ACCOUNT && (
+                  <input
+                    id="new-account"
+                    aria-label="New account name"
+                    value={newAccount}
+                    maxLength={MAX_NAME}
+                    onChange={(event) => {
+                      setNewAccount(event.target.value);
+                      resetPreview();
+                    }}
+                    placeholder="Name of the new account, e.g. IBKR Margin"
+                    className="mt-2 w-full rounded-lg border border-slate-700 bg-slate-900 p-3 text-white"
+                  />
+                )}
+                <p className="mt-1 text-xs text-slate-500">
+                  If the file has its own account numbers, those are always
+                  used. Choose an account for files without them.
+                </p>
+              </div>
+            )}
+
+            <div>
             <label
               htmlFor="csv-file"
               className="block text-sm text-slate-400"
@@ -677,6 +761,7 @@ export default function CSVImport() {
               }}
               className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-900 p-3 text-white"
             />
+            </div>
           </div>
         )}
 
@@ -771,6 +856,7 @@ export default function CSVImport() {
                   <tr>
                     <th className="p-3">Opened (NY)</th>
                     <th className="p-3">Closed (NY)</th>
+                    <th className="p-3">Account</th>
                     <th className="p-3">Symbol</th>
                     <th className="p-3">Direction</th>
                     <th className="p-3">Quantity</th>
@@ -800,6 +886,10 @@ export default function CSVImport() {
 
                         <td className="whitespace-nowrap p-3 text-slate-300">
                           {trade.open ? "—" : previewTime(trade.exitDate)}
+                        </td>
+
+                        <td className="whitespace-nowrap p-3 text-slate-300">
+                          {accountLabel(trade)}
                         </td>
 
                         <td className="p-3 font-semibold">
