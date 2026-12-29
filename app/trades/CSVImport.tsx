@@ -94,6 +94,9 @@ export default function CSVImport() {
   const [previewTrades, setPreviewTrades] =
     useState<BuiltTrade[]>([]);
 
+  // One account of the preview, or "" for all of them.
+  const [previewAccount, setPreviewAccount] = useState("");
+
   const [executionCount, setExecutionCount] =
     useState(0);
 
@@ -141,8 +144,7 @@ export default function CSVImport() {
     const overlaps = overlapsSaved(previewTrades, trades);
     const overlapping: BuiltTrade[] = [];
 
-    let duplicateCount = 0;
-    let crossSourceCount = 0;
+    const crossSource: BuiltTrade[] = [];
 
     for (const trade of previewTrades) {
       const sourceKey = trade.sourceKey;
@@ -169,8 +171,7 @@ export default function CSVImport() {
         seenTradeKeys.has(fingerprint) ||
         fromOtherSource
       ) {
-        duplicateCount++;
-        if (fromOtherSource) crossSourceCount++;
+        if (fromOtherSource) crossSource.push(trade);
 
         if (trade.stop && !seenSourceKeys.has(sourceKey)) {
           const saved = trades.find(
@@ -200,32 +201,57 @@ export default function CSVImport() {
     return {
       newTrades,
       overlapping,
-      duplicateCount,
-      crossSourceCount,
+      crossSource,
       missingStops,
     };
   }, [previewTrades, trades, dasLast4]);
 
+  const previewAccounts = useMemo(() => {
+    const paper = previewTrades.length > 0 && previewTrades.every(isPaperTrade);
+    const broker = previewTrades.length ? accountKey(previewTrades[0]) : "";
+    return broker ? accountsIn(previewTrades, paper, broker, names) : [];
+  }, [previewTrades, names]);
+
+  // What the chosen account button leaves on screen. Only this is imported.
+  const shown = useMemo(() => {
+    const inAccount = (trade: BuiltTrade) => !previewAccount || accountId(trade) === previewAccount;
+    const newTrades = duplicateAnalysis.newTrades.filter(inAccount);
+    const overlapping = duplicateAnalysis.overlapping.filter(inAccount);
+    const all = previewTrades.filter(inAccount);
+    return {
+      all,
+      newTrades,
+      newKeys: new Set(newTrades.map((trade) => trade.sourceKey)),
+      overlapping: new Set(overlapping),
+      crossSourceCount: duplicateAnalysis.crossSource.filter(inAccount).length,
+      duplicateCount: all.length - newTrades.length - overlapping.length,
+    };
+  }, [previewAccount, previewTrades, duplicateAnalysis]);
+
+  const shownName =
+    previewAccounts.find((account) => account.id === previewAccount)?.label || "";
+
   const totalFees = useMemo(
     () =>
-      previewTrades.reduce(
+      shown.all.reduce(
         (sum, trade) => sum + (trade.commission || 0) + (trade.fees || 0),
         0
       ),
-    [previewTrades]
+    [shown]
   );
 
   const totalPnL = useMemo(
     () =>
-      previewTrades.reduce(
+      shown.all.reduce(
         (sum, trade) => sum + trade.profit,
         0
       ),
-    [previewTrades]
+    [shown]
   );
 
   function resetPreview() {
     setPreviewTrades([]);
+    setPreviewAccount("");
     setExecutionCount(0);
     setSkippedRows(0);
     setWarnings([]);
@@ -510,7 +536,7 @@ export default function CSVImport() {
     return;
   }
 
-  const newTrades = duplicateAnalysis.newTrades;
+  const newTrades = shown.newTrades;
 
   if (newTrades.length === 0) {
     setMessage("No new trades to import.");
@@ -519,7 +545,7 @@ export default function CSVImport() {
 
   if (
     !confirm(
-      `Import ${newTrades.length} new trade(s)?\n\n` +
+      `Import ${newTrades.length} new trade(s)${shownName ? ` into ${shownName}` : previewAccounts.length > 1 ? " from all accounts" : ""}?\n\n` +
         "Existing trades will not be modified.\n\n" +
         "Continue only after reviewing the preview."
     )
@@ -546,6 +572,10 @@ export default function CSVImport() {
 
     // Show practice trades right away: they are hidden under Real accounts.
     if (newTrades.every(isPaperTrade)) setView("paper");
+
+    // Importing one account at a time: keep the others ready. The trades just
+    // saved now show as duplicates.
+    if (previewAccount && duplicateAnalysis.newTrades.length > newTrades.length) return;
 
     setPreviewTrades([]);
     setPreviewReady(false);
@@ -797,28 +827,54 @@ export default function CSVImport() {
               Import Preview
             </h3>
 
+            {previewAccounts.length > 1 && (
+              <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Preview account">
+                <span className="text-sm text-slate-400">Account</span>
+                {[{ id: "", label: "All accounts", count: previewTrades.length }, ...previewAccounts].map((account) => (
+                  <button
+                    key={account.id}
+                    type="button"
+                    aria-pressed={previewAccount === account.id}
+                    disabled={saving}
+                    onClick={() => setPreviewAccount(account.id)}
+                    className={`rounded-lg border px-3 py-2 text-sm transition-colors ${
+                      previewAccount === account.id
+                        ? "border-emerald-400 text-emerald-300"
+                        : "border-slate-700 text-slate-300 hover:border-slate-500 hover:text-white"
+                    }`}
+                  >
+                    {account.label}
+                    <span className="ml-2 opacity-70">{account.count}</span>
+                  </button>
+                ))}
+                <span className="text-xs text-slate-500">
+                  Only the account you choose is shown and imported.
+                </span>
+              </div>
+            )}
+
             <div className="grid grid-cols-2 gap-3 md:grid-cols-3">
               <PreviewCard
-                label="Executions"
+                label={previewAccounts.length > 1 ? "Executions (all accounts)" : "Executions"}
                 value={String(executionCount)}
               />
 
               <PreviewCard
                 label="Built Trades"
-                value={String(previewTrades.length)}
+                value={String(shown.all.length)}
               />
 
               <PreviewCard
                 label="New Trades"
                 value={String(
-                  duplicateAnalysis.newTrades.length
+                  shown.newTrades.length
                 )}
               />
 
               <PreviewCard
                 label="Possible Duplicates"
                 value={String(
-                  duplicateAnalysis.duplicateCount
+                  shown.duplicateCount
                 )}
               />
 
@@ -838,18 +894,18 @@ export default function CSVImport() {
               />
             </div>
 
-            {duplicateAnalysis.crossSourceCount > 0 && (
+            {shown.crossSourceCount > 0 && (
               <div className="rounded-lg border border-sky-500/30 bg-sky-500/10 p-3 text-sm text-sky-200">
-                {duplicateAnalysis.crossSourceCount} trade(s)
+                {shown.crossSourceCount} trade(s)
                 were already imported from another source
                 (for example a DAS file) and will be skipped,
                 so nothing is counted twice.
               </div>
             )}
 
-            {duplicateAnalysis.overlapping.length > 0 && (
+            {shown.overlapping.size > 0 && (
               <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-sm text-amber-300">
-                {duplicateAnalysis.overlapping.length} trade(s) overlap a
+                {shown.overlapping.size} trade(s) overlap a
                 Schwab trade you already saved and will not be imported, so
                 nothing is counted twice. They are marked
                 &quot;Overlaps a saved trade&quot; below.
@@ -891,12 +947,9 @@ export default function CSVImport() {
                 </thead>
 
                 <tbody className="divide-y divide-slate-800">
-                  {previewTrades.map((trade) => {
+                  {shown.all.map((trade) => {
                     const isNew =
-                      duplicateAnalysis.newTrades.some(
-                        (item) =>
-                          item.sourceKey === trade.sourceKey
-                      );
+                      shown.newKeys.has(trade.sourceKey);
 
                     return (
                       <tr key={trade.sourceKey}>
@@ -968,7 +1021,7 @@ export default function CSVImport() {
                         <td className="p-3">
                           {isNew
                             ? "New"
-                            : duplicateAnalysis.overlapping.includes(trade)
+                            : shown.overlapping.has(trade)
                               ? "Overlaps a saved trade"
                               : "Possible duplicate"}
                         </td>
@@ -1010,14 +1063,14 @@ export default function CSVImport() {
   void appendTrades();
 }}
                disabled={
-  duplicateAnalysis.newTrades.length === 0 ||
+  shown.newTrades.length === 0 ||
   saving ||
   syncing ||
   !storageLoaded
 }
                 className="rounded-lg bg-emerald-600 px-5 py-3 font-semibold text-white hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-40"
               >
-                Append New Trades
+                {shownName ? `Append New Trades: ${shownName}` : "Append New Trades"}
               </button>
 
               <button
