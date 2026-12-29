@@ -120,6 +120,29 @@ export function savedFromDasFile(saved: Trade[], dasLast4: string): (trade: Trad
     (days.has(key(trade, trade.date)) || days.has(key(trade, trade.exitDate)));
 }
 
+/**
+ * True for a trade that shares time with a saved Schwab trade of the same
+ * account and symbol which this reading doesn't explain. The same fills were
+ * probably grouped differently before, so adding it could count them twice.
+ */
+export function overlapsSaved(built: Trade[], saved: Trade[]): (trade: Trade) => boolean {
+  const builtKeys = new Set(built.map((trade) => trade.sourceKey));
+  const builtIdentities = new Set(built.map(tradeIdentity));
+  const group = (trade: Trade) => `${accountId(trade)}|${String(trade.symbol).trim().toUpperCase()}`;
+  const unexplained = new Map<string, Trade[]>();
+  for (const trade of saved) {
+    if (!isSchwab(trade) || builtKeys.has(trade.sourceKey || "") || builtIdentities.has(tradeIdentity(trade))) continue;
+    unexplained.set(group(trade), [...(unexplained.get(group(trade)) || []), trade]);
+  }
+
+  const start = (trade: Trade) => String(trade.date).slice(0, 19);
+  const end = (trade: Trade) => String(trade.exitDate || trade.date).slice(0, 19);
+  return (trade) =>
+    (unexplained.get(group(trade)) || []).some(
+      (other) => start(trade) === start(other) || (start(trade) < end(other) && start(other) < end(trade))
+    );
+}
+
 export type AutoImportPlan = {
   add: BuiltTrade[];
   // Already saved from a DAS file: importing the day again would count it twice.
@@ -152,19 +175,7 @@ export function planAutoImport(
 
   const inDas = savedFromDasFile(saved, dasLast4);
 
-  const builtKeys = new Set(built.map((trade) => trade.sourceKey));
-  const builtIdentities = new Set(built.map(tradeIdentity));
-  // Saved Schwab trades that this reading doesn't explain.
-  const unexplained = saved.filter(
-    (trade) =>
-      isSchwab(trade) && !builtKeys.has(trade.sourceKey || "") && !builtIdentities.has(tradeIdentity(trade))
-  );
-
-  const start = (trade: Trade) => String(trade.date).slice(0, 19);
-  const end = (trade: Trade) => String(trade.exitDate || trade.date).slice(0, 19);
-  const overlaps = (a: Trade, b: Trade) =>
-    String(a.symbol).toUpperCase() === String(b.symbol).toUpperCase() &&
-    (start(a) === start(b) || (start(a) < end(b) && start(b) < end(a)));
+  const overlaps = overlapsSaved(built, saved);
 
   const plan: AutoImportPlan = { add: [], savedFromDas: [], unclear: [] };
 
@@ -178,7 +189,7 @@ export function planAutoImport(
         ?.some((other) => !separateFromDas(trade, other, dasLast4))
     ) {
       plan.savedFromDas.push(trade);
-    } else if (unexplained.some((other) => overlaps(trade, other))) {
+    } else if (overlaps(trade)) {
       plan.unclear.push(trade);
     } else {
       plan.add.push(trade);

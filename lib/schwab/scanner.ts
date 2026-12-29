@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 
 import { createClient } from "../supabase/client";
 import type { SchwabItem } from "./autoImport";
+import { shiftDate } from "../tradeBuilder";
 import { transactionToExecutions, type Transaction } from "./transactions";
 
 /**
@@ -46,11 +47,29 @@ async function ask<T>(path: string, timeout: number): Promise<T> {
   throw new ScannerError(data.error || `The scanner answered with an error (${response.status}).`, "other");
 }
 
+/** Schwab limits how much one request may cover, so long periods are read in parts. */
+const PART_DAYS = 90;
+
 /** Finished and open executions between two New York trading dates (inclusive). */
 export async function scannerExecutions(
   from: string,
   to: string
 ): Promise<{ executions: SchwabItem[]; skipped: number }> {
+  const executions: SchwabItem[] = [];
+  let skipped = 0;
+  // If any part fails, nothing is returned: a gap would build wrong trades.
+  for (let start = from; start <= to; start = shiftDate(start, PART_DAYS)) {
+    const last = shiftDate(start, PART_DAYS - 1);
+    const part = await readPart(start, last < to ? last : to);
+    executions.push(...part.executions);
+    skipped += part.skipped;
+  }
+
+  executions.sort((a, b) => a.date.localeCompare(b.date) || a.activityId.localeCompare(b.activityId));
+  return { executions, skipped };
+}
+
+async function readPart(from: string, to: string): Promise<{ executions: SchwabItem[]; skipped: number }> {
   const data = await ask<{ accounts?: { last4: string; transactions: Transaction[] }[] }>(
     `/trades?from=${from}&to=${to}`,
     120_000
@@ -72,7 +91,6 @@ export async function scannerExecutions(
     }
   }
 
-  executions.sort((a, b) => a.date.localeCompare(b.date) || a.activityId.localeCompare(b.activityId));
   return { executions, skipped };
 }
 

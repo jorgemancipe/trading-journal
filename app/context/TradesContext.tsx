@@ -20,6 +20,7 @@ import {
   saveView,
   subscribeView,
 } from "../../lib/accountView";
+import { useAccountNames } from "../../lib/accountNames";
 import { findExtraCopies, findMiscalculated, findReplaced } from "../../lib/tradeCheck";
 import { riskFromStop } from "../../lib/risk";
 import { createClient } from "../../lib/supabase/client";
@@ -49,6 +50,7 @@ const TEST_SUPABASE_HOST =
 
 /** Supabase returns at most 1,000 rows per request; read every page. */
 const PAGE_SIZE = 1000;
+const INSERT_SIZE = 500;
 
 async function fetchAllPages<Row>(
   page: (
@@ -509,7 +511,8 @@ export function TradesProvider({
     () => DEFAULT_VIEW
   );
 
-  const view = resolveView(savedView, allTrades);
+  const accountNames = useAccountNames();
+  const view = resolveView(savedView, allTrades, accountNames);
 
   const trades = useMemo(
     () => filterByView(allTrades, view),
@@ -907,42 +910,52 @@ export function TradesProvider({
             )
         );
 
-        let {
-          data: inserted,
-          error: insertError,
-        } = await supabase
-          .from("trades")
-          .insert(rows)
-          .select("*");
+        // In parts: Supabase answers with at most 1,000 rows at a time.
+        const savedRows: CloudTradeRow[] = [];
+        let saveProblem: unknown = null;
 
-        // Before supabase/trades_exit_date.sql is run, save without the
-        // exit time instead of failing.
-        if (missingExitDateColumn(insertError)) {
-          const withoutExit = rows.map(
-            // eslint-disable-next-line @typescript-eslint/no-unused-vars
-            ({ exit_date, ...rest }: Record<string, unknown>) => rest
-          );
+        for (let start = 0; start < rows.length; start += INSERT_SIZE) {
+          const part = rows.slice(start, start + INSERT_SIZE);
 
-          ({ data: inserted, error: insertError } = await supabase
+          let {
+            data: inserted,
+            error: insertError,
+          } = await supabase
             .from("trades")
-            .insert(withoutExit)
-            .select("*"));
+            .insert(part)
+            .select("*");
+
+          // Before supabase/trades_exit_date.sql is run, save without the
+          // exit time instead of failing.
+          if (missingExitDateColumn(insertError)) {
+            const withoutExit = part.map(
+              // eslint-disable-next-line @typescript-eslint/no-unused-vars
+              ({ exit_date, ...rest }: Record<string, unknown>) => rest
+            );
+
+            ({ data: inserted, error: insertError } = await supabase
+              .from("trades")
+              .insert(withoutExit)
+              .select("*"));
+          }
+
+          savedRows.push(...((inserted || []) as CloudTradeRow[]));
+
+          if (insertError) {
+            saveProblem = insertError;
+            break;
+          }
+
+          if ((inserted || []).length !== part.length) {
+            saveProblem = new Error(
+              "The database did not confirm every inserted trade. Check Supabase before retrying."
+            );
+            break;
+          }
         }
 
-        if (insertError) {
-          throw insertError;
-        }
-
-        const savedRows =
-          (inserted || []) as CloudTradeRow[];
-
-        if (
-          savedRows.length !==
-          toInsert.length
-        ) {
-          throw new Error(
-            "The database did not confirm every inserted trade. Check Supabase before retrying."
-          );
+        if (saveProblem && savedRows.length === 0) {
+          throw saveProblem;
         }
 
         if (
@@ -988,6 +1001,18 @@ export function TradesProvider({
         console.info(
           `Confirmed ${savedRows.length} new trades in Supabase.`
         );
+
+        if (saveProblem) {
+          console.error("Trade saving stopped early:", saveProblem);
+          const message = `Only ${savedRows.length} of ${toInsert.length} trades were saved. Refresh EdgeLog and import again: saved trades are skipped.`;
+          setSyncError(message);
+          return {
+            success: false,
+            added: savedRows.length,
+            skipped,
+            error: message,
+          };
+        }
 
         return {
           success: true,

@@ -14,7 +14,7 @@ import {
 } from "../../lib/commissionSettings";
 import { MAX_NAME, useAccountNames, useDasAccount } from "../../lib/accountNames";
 import { accountId, accountKey, accountsIn, isPaperTrade, PAPER_ACCOUNT, XSP_ACCOUNT } from "../../lib/accountView";
-import { savedFromDasFile, separateFromDas, schwabToExecutions } from "../../lib/schwab/autoImport";
+import { overlapsSaved, savedFromDasFile, separateFromDas, schwabToExecutions } from "../../lib/schwab/autoImport";
 import { scannerExecutions, useScanner } from "../../lib/schwab/scanner";
 import {
   type BrokerType,
@@ -138,6 +138,9 @@ export default function CSVImport() {
 
     const inDas = savedFromDasFile(trades, dasLast4);
 
+    const overlaps = overlapsSaved(previewTrades, trades);
+    const overlapping: BuiltTrade[] = [];
+
     let duplicateCount = 0;
     let crossSourceCount = 0;
 
@@ -186,11 +189,17 @@ export default function CSVImport() {
       seenSourceKeys.add(sourceKey);
       seenTradeKeys.add(fingerprint);
 
+      if (trade.broker === "Schwab" && overlaps(trade)) {
+        overlapping.push(trade);
+        continue;
+      }
+
       newTrades.push(trade);
     }
 
     return {
       newTrades,
+      overlapping,
       duplicateCount,
       crossSourceCount,
       missingStops,
@@ -677,7 +686,8 @@ export default function CSVImport() {
                       <option value={7}>7 days</option>
                       <option value={30}>30 days</option>
                       <option value={90}>90 days</option>
-                      <option value={365}>1 year</option>
+                      {/* A little under a year: Schwab refuses anything older. */}
+                      <option value={360}>1 year</option>
                     </select>
                   </label>
                 </div>
@@ -818,7 +828,7 @@ export default function CSVImport() {
               />
 
               <PreviewCard
-                label="Preview P&L (after fees)"
+                label="P&L of all trades found (after fees)"
                 value={`$${money(totalPnL)}`}
               />
 
@@ -834,6 +844,15 @@ export default function CSVImport() {
                 were already imported from another source
                 (for example a DAS file) and will be skipped,
                 so nothing is counted twice.
+              </div>
+            )}
+
+            {duplicateAnalysis.overlapping.length > 0 && (
+              <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-sm text-amber-300">
+                {duplicateAnalysis.overlapping.length} trade(s) overlap a
+                Schwab trade you already saved and will not be imported, so
+                nothing is counted twice. They are marked
+                &quot;Overlaps a saved trade&quot; below.
               </div>
             )}
 
@@ -949,7 +968,9 @@ export default function CSVImport() {
                         <td className="p-3">
                           {isNew
                             ? "New"
-                            : "Possible duplicate"}
+                            : duplicateAnalysis.overlapping.includes(trade)
+                              ? "Overlaps a saved trade"
+                              : "Possible duplicate"}
                         </td>
                       </tr>
                     );

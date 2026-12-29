@@ -3,7 +3,7 @@
 import { useMemo, useState } from "react";
 
 import { MAX_NAME, nameKey, saveAccountNames, useAccountNames, useDasAccount } from "../../lib/accountNames";
-import { accountsIn, brokerName, brokersIn, paperName } from "../../lib/accountView";
+import { accountNumber, accountsIn, brokerName, brokersIn, paperName } from "../../lib/accountView";
 import { useTrades } from "../context/TradesContext";
 
 /** Lets the user name each account. Only the name shown changes. */
@@ -14,6 +14,8 @@ export default function AccountNamesPanel() {
   const [dasEdit, setDasEdit] = useState<string | null>(null);
   const das = dasEdit ?? dasAccount;
   const [edits, setEdits] = useState<Record<string, string>>({});
+  const [newLast4, setNewLast4] = useState("");
+  const [newName, setNewName] = useState("");
   const [saving, setSaving] = useState(false);
   const [status, setStatus] = useState("");
   const [error, setError] = useState("");
@@ -25,19 +27,22 @@ export default function AccountNamesPanel() {
           // The two Alpaca practice accounts already have fixed names.
           .filter(({ key }) => !(paper && key.startsWith("ALPACA")))
           .flatMap(({ key }) =>
-            accountsIn(allTrades, paper, key).map((account) => ({
+            accountsIn(allTrades, paper, key, names).map((account) => ({
               ...account,
+              label: accountNumber(account.id),
               key: nameKey(key, account.id),
               broker: paper ? paperName(key) : brokerName(key),
             }))
           )
       ),
-    [allTrades]
+    [allTrades, names]
   );
 
   const dasName = names[nameKey("SCHWAB", `SCHWAB-${das}`)];
 
-  async function save() {
+  const canAdd = newLast4.length === 4 && newName.trim() !== "";
+
+  async function save(added: Record<string, string> = {}) {
     if (das && das.length !== 4) {
       setStatus("");
       setError("Type exactly 4 digits for the DAS account, or leave it empty.");
@@ -47,9 +52,13 @@ export default function AccountNamesPanel() {
     setStatus("");
     setError("");
     try {
-      await saveAccountNames({ ...names, ...edits }, das);
+      await saveAccountNames({ ...names, ...edits, ...added }, das);
       setEdits({});
       setDasEdit(null);
+      if (Object.keys(added).length) {
+        setNewLast4("");
+        setNewName("");
+      }
       setStatus("Account names saved.");
     } catch {
       setError("Could not save. Please try again.");
@@ -64,7 +73,7 @@ export default function AccountNamesPanel() {
       <p className="mt-1 text-sm text-slate-400">
         Give each account a name you will recognize. Only the name shown
         changes: your trades and account numbers stay the same. Leave it empty
-        to show the number. An account appears here after its first import.
+        to show the number. Accounts appear here after their first import, or you can add a Schwab account below.
       </p>
 
       {accounts.length === 0 ? (
@@ -97,6 +106,45 @@ export default function AccountNamesPanel() {
                 />
               </div>
             ))}
+          </div>
+
+          <div className="mt-4 rounded-xl border border-slate-800 bg-slate-950 p-4">
+            <h3 className="font-semibold text-slate-100">Add a Schwab account</h3>
+            <p className="mt-1 text-xs text-slate-500">
+              For an account with no trades in EdgeLog yet. Its trades go to it
+              once they are imported. To remove it, clear its name and save.
+            </p>
+            <div className="mt-3 flex flex-wrap items-center gap-3">
+              <input
+                id="new-account-last4"
+                aria-label="Last 4 digits of the new account"
+                value={newLast4}
+                inputMode="numeric"
+                maxLength={4}
+                disabled={saving}
+                placeholder="Last 4"
+                onChange={(event) => setNewLast4(event.target.value.replace(/\D/g, ""))}
+                className="w-28 rounded-lg border border-slate-700 bg-slate-900 p-3 text-white disabled:opacity-60"
+              />
+              <input
+                id="new-account-name"
+                aria-label="Name of the new account"
+                value={newName}
+                maxLength={MAX_NAME}
+                disabled={saving}
+                placeholder="Name"
+                onChange={(event) => setNewName(event.target.value)}
+                className="w-56 rounded-lg border border-slate-700 bg-slate-900 p-3 text-white disabled:opacity-60"
+              />
+              <button
+                type="button"
+                onClick={() => void save({ [nameKey("SCHWAB", `SCHWAB-${newLast4}`)]: newName })}
+                disabled={saving || !canAdd}
+                className="rounded-lg border border-slate-700 px-4 py-3 font-semibold text-slate-200 hover:border-emerald-500/60 disabled:cursor-not-allowed disabled:opacity-60"
+              >
+                Add account
+              </button>
+            </div>
           </div>
 
           <div className="mt-4 rounded-xl border border-slate-800 bg-slate-950 p-4">

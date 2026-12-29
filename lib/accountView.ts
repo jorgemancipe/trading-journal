@@ -71,6 +71,12 @@ export function accountId(trade: TradeSource): string {
   return String(trade.account || "").trim().toUpperCase() || "DEFAULT";
 }
 
+/** "SCHWAB-1234" -> "...1234". */
+export function accountNumber(id: string): string {
+  if (id === "DEFAULT") return "No account number";
+  return /\d{4}$/.test(id) && id.length > 4 ? `...${id.slice(-4)}` : id;
+}
+
 /**
  * What to call a broker's accounts: the user's own name, otherwise "...1234"
  * (longer if two would look the same). `names` is keyed "BROKER|ACCOUNT".
@@ -80,12 +86,7 @@ function accountLabels(
   broker: string,
   names: Record<string, string>
 ): Map<string, string> {
-  const short = (id: string, length: number) => {
-    if (id === "DEFAULT") return "No account number";
-    const digits = id.match(/\d{4,}$/)?.[0];
-    return digits && id.length > length ? `...${id.slice(-length)}` : id;
-  };
-  const labels = ids.map((id) => names[`${broker}|${id}`] || short(id, 4));
+  const labels = ids.map((id) => names[`${broker}|${id}`] || accountNumber(id));
   return new Map(
     ids.map((id, index) => {
       const label = labels[index];
@@ -128,7 +129,7 @@ export function brokersIn(trades: TradeSource[], paper: boolean): { key: string;
     .sort((a, b) => b.count - a.count || a.key.localeCompare(b.key));
 }
 
-/** The accounts of one broker with trades, most trades first. */
+/** The accounts of one broker, most trades first. Named accounts show even without trades. */
 export function accountsIn(
   trades: TradeSource[],
   paper: boolean,
@@ -141,6 +142,10 @@ export function accountsIn(
     const id = accountId(trade);
     counts.set(id, (counts.get(id) || 0) + 1);
   }
+  for (const key of Object.keys(names)) {
+    const id = key.startsWith(`${broker}|`) ? key.slice(broker.length + 1) : "";
+    if (id && !counts.has(id) && isPaperTrade({ account: id }) === paper) counts.set(id, 0);
+  }
   const labels = accountLabels([...counts.keys()], broker, names);
   return [...counts]
     .map(([id, count]) => ({ id, label: labels.get(id) || id, count }))
@@ -148,14 +153,18 @@ export function accountsIn(
 }
 
 /** A saved broker that no longer has trades falls back to its whole group. */
-export function resolveView(view: string, trades: TradeSource[]): string {
+export function resolveView(
+  view: string,
+  trades: TradeSource[],
+  names: Record<string, string> = {}
+): string {
   if (view === "all" || view === "paper" || view === "real") return view;
   const { group, broker, account } = viewParts(view);
   if (broker && (group === "real" || group === "paper")) {
     const known = brokersIn(trades, group === "paper").some((item) => item.key === broker);
     if (!known) return group;
     if (!account) return view;
-    const accounts = accountsIn(trades, group === "paper", broker);
+    const accounts = accountsIn(trades, group === "paper", broker, names);
     return accounts.length > 1 && accounts.some((item) => item.id === account)
       ? view
       : `${group}:${broker}`;
