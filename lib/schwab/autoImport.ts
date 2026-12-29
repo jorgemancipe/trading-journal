@@ -1,5 +1,5 @@
 import type { Trade } from "../../app/context/TradesContext";
-import { isPaperTrade } from "../accountView";
+import { accountId, brokerKey, isPaperTrade } from "../accountView";
 import {
   buildTrades,
   crossSourceIdentity,
@@ -89,17 +89,35 @@ export function autoImportRange(saved: Trade[], now: Date = new Date()) {
 }
 
 /**
+ * True when one trade is from DAS and the other from a Schwab account that DAS
+ * does not trade through, so they can't be the same trade. `dasLast4` is the
+ * Schwab account DAS uses (Settings > Account names); empty = not known.
+ */
+export function separateFromDas(a: Trade, b: Trade, dasLast4: string): boolean {
+  const schwab = brokerKey(a) === "SCHWAB" ? a : b;
+  const other = schwab === a ? b : a;
+  return brokerKey(other) === "DAS" && notDasAccount(schwab, dasLast4);
+}
+
+function notDasAccount(schwabTrade: Trade, dasLast4: string): boolean {
+  const last4 = accountId(schwabTrade).match(/^SCHWAB-(\d{4})$/)?.[1];
+  return Boolean(dasLast4 && last4 && last4 !== dasLast4);
+}
+
+/**
  * The DAS account trades through Schwab: a symbol and day saved from a DAS
  * file is already complete, even if the fills were split differently.
  */
-export function savedFromDasFile(saved: Trade[]): (trade: Trade) => boolean {
+export function savedFromDasFile(saved: Trade[], dasLast4: string): (trade: Trade) => boolean {
   const key = (trade: Trade, date: unknown) => `${String(trade.symbol).trim().toUpperCase()}|${day(date)}`;
   const days = new Set(
     saved
       .filter((trade) => String(trade.broker || "").trim().toUpperCase() === "DAS" && !isPaperTrade(trade))
       .map((trade) => key(trade, trade.date))
   );
-  return (trade) => days.has(key(trade, trade.date)) || days.has(key(trade, trade.exitDate));
+  return (trade) =>
+    !notDasAccount(trade, dasLast4) &&
+    (days.has(key(trade, trade.date)) || days.has(key(trade, trade.exitDate)));
 }
 
 export type AutoImportPlan = {
@@ -111,7 +129,12 @@ export type AutoImportPlan = {
 };
 
 /** Decides what the automatic import may add. When in doubt, it adds nothing. */
-export function planAutoImport(items: SchwabItem[], saved: Trade[], addSince: string): AutoImportPlan {
+export function planAutoImport(
+  items: SchwabItem[],
+  saved: Trade[],
+  addSince: string,
+  dasLast4: string
+): AutoImportPlan {
   const built = buildTrades(schwabToExecutions(items), { multiDay: true }).trades;
 
   const savedKeys = new Set(saved.map((trade) => trade.sourceKey).filter(Boolean));
@@ -120,11 +143,14 @@ export function planAutoImport(items: SchwabItem[], saved: Trade[], addSince: st
     savedKeys.has(trade.sourceKey) || savedIdentities.has(tradeIdentity(trade));
 
   // The same trade saved from another source.
-  const otherSources = new Set(
-    saved.filter((trade) => !isSchwab(trade) && !isPaperTrade(trade)).map(crossSourceIdentity)
-  );
+  const otherSources = new Map<string, Trade[]>();
+  for (const trade of saved) {
+    if (isSchwab(trade) || isPaperTrade(trade)) continue;
+    const key = crossSourceIdentity(trade);
+    otherSources.set(key, [...(otherSources.get(key) || []), trade]);
+  }
 
-  const inDas = savedFromDasFile(saved);
+  const inDas = savedFromDasFile(saved, dasLast4);
 
   const builtKeys = new Set(built.map((trade) => trade.sourceKey));
   const builtIdentities = new Set(built.map(tradeIdentity));
@@ -147,7 +173,9 @@ export function planAutoImport(items: SchwabItem[], saved: Trade[], addSince: st
 
     if (
       inDas(trade) ||
-      otherSources.has(crossSourceIdentity(trade))
+      otherSources
+        .get(crossSourceIdentity(trade))
+        ?.some((other) => !separateFromDas(trade, other, dasLast4))
     ) {
       plan.savedFromDas.push(trade);
     } else if (unexplained.some((other) => overlaps(trade, other))) {

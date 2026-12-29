@@ -12,9 +12,9 @@ import {
   loadCommissionSettings,
   type CommissionSettings,
 } from "../../lib/commissionSettings";
-import { MAX_NAME, useAccountNames } from "../../lib/accountNames";
+import { MAX_NAME, useAccountNames, useDasAccount } from "../../lib/accountNames";
 import { accountId, accountKey, accountsIn, isPaperTrade, PAPER_ACCOUNT, XSP_ACCOUNT } from "../../lib/accountView";
-import { savedFromDasFile, schwabToExecutions } from "../../lib/schwab/autoImport";
+import { savedFromDasFile, separateFromDas, schwabToExecutions } from "../../lib/schwab/autoImport";
 import { scannerExecutions, useScanner } from "../../lib/schwab/scanner";
 import {
   type BrokerType,
@@ -73,6 +73,7 @@ export default function CSVImport() {
   const [accountChoice, setAccountChoice] = useState("");
   const [newAccount, setNewAccount] = useState("");
   const names = useAccountNames();
+  const dasLast4 = useDasAccount();
 
   const savedAccounts = useMemo(
     () =>
@@ -123,14 +124,11 @@ export default function CSVImport() {
     const seenTradeKeys = new Set<string>();
 
     // Same trade already imported from another source (e.g. DAS vs Schwab).
-    const otherSourceKeys = new Map<string, Set<string>>();
+    const otherSourceKeys = new Map<string, Trade[]>();
 
     for (const existing of trades) {
-      const broker = String(existing.broker || "").toUpperCase();
       const key = crossSourceIdentity(existing);
-      const brokers = otherSourceKeys.get(key) || new Set<string>();
-      brokers.add(broker);
-      otherSourceKeys.set(key, brokers);
+      otherSourceKeys.set(key, [...(otherSourceKeys.get(key) || []), existing]);
     }
 
     const newTrades: BuiltTrade[] = [];
@@ -138,7 +136,7 @@ export default function CSVImport() {
     // Already imported without a stop, and this file has one.
     const missingStops: { saved: Trade; stop: number }[] = [];
 
-    const inDas = savedFromDasFile(trades);
+    const inDas = savedFromDasFile(trades, dasLast4);
 
     let duplicateCount = 0;
     let crossSourceCount = 0;
@@ -148,11 +146,14 @@ export default function CSVImport() {
 
       const fingerprint = tradeIdentity(trade);
 
-      const brokers = otherSourceKeys.get(crossSourceIdentity(trade));
       const fromOtherSource = Boolean(
-        brokers &&
-          [...brokers].some(
-            (broker) => broker !== String(trade.broker || "").toUpperCase()
+        otherSourceKeys
+          .get(crossSourceIdentity(trade))
+          ?.some(
+            (other) =>
+              String(other.broker || "").toUpperCase() !==
+                String(trade.broker || "").toUpperCase() &&
+              !separateFromDas(trade, other, dasLast4)
           )
       ) || (trade.broker === "Schwab" && inDas(trade));
 
@@ -194,7 +195,7 @@ export default function CSVImport() {
       crossSourceCount,
       missingStops,
     };
-  }, [previewTrades, trades]);
+  }, [previewTrades, trades, dasLast4]);
 
   const totalFees = useMemo(
     () =>

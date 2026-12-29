@@ -14,6 +14,10 @@ export const MAX_NAME = 30;
 const METADATA_KEY = "edgelog_account_names";
 const NONE: AccountNames = {};
 
+/** Last 4 digits of the Schwab account that DAS trades through. */
+const DAS_KEY = "edgelog_das_schwab_last4";
+const last4 = (value: unknown) => (/^\d{4}$/.test(String(value ?? "")) ? String(value) : "");
+
 export const nameKey = (broker: string, account: string) =>
   `${brokerKey({ broker })}|${accountId({ account })}`;
 
@@ -27,11 +31,13 @@ function normalize(value: unknown): AccountNames {
 }
 
 let current = NONE;
+let dasAccount = "";
 let started = false;
 const listeners = new Set<() => void>();
 
-function publish(names: AccountNames) {
-  current = names;
+function publish(metadata: Record<string, unknown> | undefined) {
+  current = normalize(metadata?.[METADATA_KEY]);
+  dasAccount = last4(metadata?.[DAS_KEY]);
   listeners.forEach((listener) => listener());
 }
 
@@ -48,11 +54,11 @@ function start() {
   const supabase = createClient();
   // Names belong to one login: replaced on every sign-in, cleared on sign-out.
   supabase.auth.onAuthStateChange((_event, session) => {
-    publish(normalize(session?.user.user_metadata?.[METADATA_KEY]));
+    publish(session?.user.user_metadata);
   });
   // The saved session can be older than a name changed on another device.
   void supabase.auth.getUser().then(({ data }) => {
-    if (data.user) publish(normalize(data.user.user_metadata?.[METADATA_KEY]));
+    if (data.user) publish(data.user.user_metadata);
   });
 }
 
@@ -61,9 +67,21 @@ export function useAccountNames(): AccountNames {
   return useSyncExternalStore(subscribe, () => current, () => NONE);
 }
 
-export async function saveAccountNames(names: AccountNames): Promise<void> {
-  const clean = normalize(names);
-  const { error } = await createClient().auth.updateUser({ data: { [METADATA_KEY]: clean } });
+/** Empty = not chosen: DAS trades are then compared with every Schwab account. */
+export function useDasAccount(): string {
+  useEffect(start, []);
+  return useSyncExternalStore(subscribe, () => dasAccount, () => "");
+}
+
+/** The saved choice, for the automatic import. */
+export async function loadDasAccount(): Promise<string> {
+  const { data } = await createClient().auth.getUser();
+  return last4(data.user?.user_metadata?.[DAS_KEY]);
+}
+
+export async function saveAccountNames(names: AccountNames, dasLast4: string): Promise<void> {
+  const metadata = { [METADATA_KEY]: normalize(names), [DAS_KEY]: last4(dasLast4) };
+  const { error } = await createClient().auth.updateUser({ data: metadata });
   if (error) throw error;
-  publish(clean);
+  publish(metadata);
 }

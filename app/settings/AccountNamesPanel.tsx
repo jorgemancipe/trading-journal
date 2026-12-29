@@ -2,7 +2,7 @@
 
 import { useMemo, useState } from "react";
 
-import { MAX_NAME, nameKey, saveAccountNames, useAccountNames } from "../../lib/accountNames";
+import { MAX_NAME, nameKey, saveAccountNames, useAccountNames, useDasAccount } from "../../lib/accountNames";
 import { accountsIn, brokerName, brokersIn, paperName } from "../../lib/accountView";
 import { useTrades } from "../context/TradesContext";
 
@@ -10,6 +10,9 @@ import { useTrades } from "../context/TradesContext";
 export default function AccountNamesPanel() {
   const { allTrades, storageLoaded } = useTrades();
   const names = useAccountNames();
+  const dasAccount = useDasAccount();
+  const [dasEdit, setDasEdit] = useState<string | null>(null);
+  const das = dasEdit ?? dasAccount;
   const [edits, setEdits] = useState<Record<string, string>>({});
   const [saving, setSaving] = useState(false);
   const [status, setStatus] = useState("");
@@ -32,13 +35,21 @@ export default function AccountNamesPanel() {
     [allTrades]
   );
 
+  const dasName = names[nameKey("SCHWAB", `SCHWAB-${das}`)];
+
   async function save() {
+    if (das && das.length !== 4) {
+      setStatus("");
+      setError("Type exactly 4 digits for the DAS account, or leave it empty.");
+      return;
+    }
     setSaving(true);
     setStatus("");
     setError("");
     try {
-      await saveAccountNames({ ...names, ...edits });
+      await saveAccountNames({ ...names, ...edits }, das);
       setEdits({});
+      setDasEdit(null);
       setStatus("Account names saved.");
     } catch {
       setError("Could not save. Please try again.");
@@ -87,10 +98,38 @@ export default function AccountNamesPanel() {
               </div>
             ))}
           </div>
+
+          <div className="mt-4 rounded-xl border border-slate-800 bg-slate-950 p-4">
+            <label htmlFor="das-account" className="font-semibold text-slate-100">
+              Which Schwab account does DAS trade through?
+            </label>
+            <p className="mt-1 text-xs text-slate-500">
+              Last 4 digits. EdgeLog then compares DAS trades only with that
+              account, so trades in your other Schwab accounts are not skipped
+              as copies. Leave it empty if you don&apos;t use DAS with Schwab.
+            </p>
+            <div className="mt-3 flex items-center gap-3">
+              <input
+                id="das-account"
+                value={das}
+                inputMode="numeric"
+                maxLength={4}
+                disabled={saving}
+                placeholder="1234"
+                onChange={(event) => {
+                  setStatus("");
+                  setError("");
+                  setDasEdit(event.target.value.replace(/\D/g, ""));
+                }}
+                className="w-28 rounded-lg border border-slate-700 bg-slate-900 p-3 text-white disabled:opacity-60"
+              />
+              {dasName && <span className="text-sm text-emerald-300">{dasName}</span>}
+            </div>
+          </div>
           <button
             type="button"
             onClick={() => void save()}
-            disabled={saving || Object.keys(edits).length === 0}
+            disabled={saving || (Object.keys(edits).length === 0 && dasEdit === null)}
             className="mt-5 rounded-xl bg-emerald-500 px-5 py-3 font-semibold text-slate-950 transition hover:bg-emerald-400 disabled:cursor-not-allowed disabled:opacity-60"
           >
             {saving ? "Saving..." : "Save Account Names"}

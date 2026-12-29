@@ -9,6 +9,7 @@ import {
   planAutoImport,
   saveLastCheck,
 } from "../../lib/schwab/autoImport";
+import { loadDasAccount } from "../../lib/accountNames";
 import { ScannerError, scannerExecutions, useScanner } from "../../lib/schwab/scanner";
 import type { BuiltTrade } from "../../lib/tradeBuilder";
 import { useTrades } from "../context/TradesContext";
@@ -49,14 +50,14 @@ export default function AutoSchwabImport() {
 
     try {
       const { from, to, addSince } = autoImportRange(allTrades);
-      const data = await scannerExecutions(from, to);
+      const [data, dasLast4] = await Promise.all([scannerExecutions(from, to), loadDasAccount()]);
 
-      let plan = planAutoImport(data.executions, allTrades, addSince);
+      let plan = planAutoImport(data.executions, allTrades, addSince, dasLast4);
       if (plan.add.length) {
         // Decide with what is saved right now: another browser may have added trades.
         const saved = await readSavedTrades();
         if (!saved) throw new Error("Your saved trades could not be checked.");
-        plan = planAutoImport(data.executions, saved, addSince);
+        plan = planAutoImport(data.executions, saved, addSince, dasLast4);
       }
       let added = 0;
 
