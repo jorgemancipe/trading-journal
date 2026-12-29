@@ -23,6 +23,12 @@ export default function TradesPage() {
     
      <Header />
 
+<CollapsibleSection
+  title="Trade Import Tools"
+>
+  <CSVImport />
+</CollapsibleSection>
+
     <RiskPanel />
 
 <div className="grid grid-cols-1 xl:grid-cols-2 gap-6">
@@ -42,12 +48,6 @@ export default function TradesPage() {
 
 
 <TradeHistory />  
-
-<CollapsibleSection
-  title="Trade Import Tools"
->
-  <CSVImport />
-</CollapsibleSection>
 
 <CollapsibleSection
   title="Manual Trade Entry"
