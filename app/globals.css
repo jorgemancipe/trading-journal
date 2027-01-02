@@ -24,3 +24,49 @@ body {
   color: var(--foreground);
   font-family: Arial, Helvetica, sans-serif;
 }
+
+/*
+ * Windows: the panels of a page take turns between soft tones, so it is easy to
+ * see where one ends and the next begins. Put "windows" on the element that
+ * stacks the panels. Each tone redefines the slate shades, so boxes, lines and
+ * small text inside a panel follow it. No green or red: those mean profit/loss.
+ */
+.windows > * {
+  /* Small labels stay readable on the tones. */
+  --color-slate-500: #a3b0c5;
+  --color-slate-400: #b8c3d4;
+  --color-gray-500: #a3b0c5;
+  --color-gray-400: #b8c3d4;
+}
+
+/* Blue */
+.windows > :nth-child(3n + 1) {
+  --color-slate-950: #0c1730;
+  --color-slate-900: #172b52;
+  --color-slate-800: #284273;
+  --color-slate-700: #3a5890;
+}
+
+/* Purple */
+.windows > :nth-child(3n + 2) {
+  --color-slate-950: #191230;
+  --color-slate-900: #2e2354;
+  --color-slate-800: #463775;
+  --color-slate-700: #5c4b91;
+}
+
+/* Gray */
+.windows > :nth-child(3n) {
+  --color-slate-950: #161a21;
+  --color-slate-900: #2b313c;
+  --color-slate-800: #414a59;
+  --color-slate-700: #566173;
+}
+
+/* Blue-green: the second of two panels side by side */
+.windows > .grid > :nth-child(even) {
+  --color-slate-950: #07202a;
+  --color-slate-900: #0f3a49;
+  --color-slate-800: #1f5365;
+  --color-slate-700: #316a7e;
+}

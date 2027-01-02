@@ -11,7 +11,7 @@ import DailyScoreChart from "../trades/DailyScoreChart";
 export default function AnalyticsPage() {
   return (
     <main className="min-h-screen bg-slate-950 p-6 text-white">
-      <div className="mx-auto max-w-7xl space-y-6">
+      <div className="windows mx-auto max-w-7xl space-y-6">
         <div>
           <h1 className="text-3xl font-bold">
             Analytics

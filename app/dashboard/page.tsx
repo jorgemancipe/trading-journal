@@ -160,7 +160,7 @@ export default function DashboardPage() {
 
   return (
     <main className="min-h-screen bg-[#070b12] p-5 text-slate-100 sm:p-6 lg:p-8">
-      <div className="mx-auto max-w-7xl space-y-6">
+      <div className="windows mx-auto max-w-7xl space-y-6">
         <header className="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
           <div>
             <p className="text-xs font-semibold uppercase tracking-[0.2em] text-emerald-400">
