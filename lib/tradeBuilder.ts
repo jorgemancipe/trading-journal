@@ -768,6 +768,66 @@ export function createPosition(
   };
 }
 
+/** How far apart the two halves of a reversal may be reported. */
+const REVERSAL_SECONDS = 10;
+
+/**
+ * Reversing a position sends two orders at once: close the old one, open the
+ * new one. Brokers can list the opening fill first. Read that way, the opening
+ * fill would close the old position and the closing fill would have nothing to
+ * close. This puts fills the broker labels as opening/closing in the order that
+ * fits the position; unlabelled fills keep their place.
+ */
+function inTradingOrder(group: Execution[]): Execution[] {
+  const waiting = [...group];
+  const result: Execution[] = [];
+  const seconds = (execution: Execution) =>
+    Date.parse(`${execution.date.slice(0, 19)}Z`) / 1000;
+  const change = (execution: Execution) =>
+    execution.side === "Buy" ? execution.quantity : -execution.quantity;
+  let held = 0;
+
+  while (waiting.length > 0) {
+    const next = waiting[0];
+    // A closing fill must be on the other side and not larger than the position.
+    const closes = (execution: Execution) =>
+      held * change(execution) < 0 &&
+      Math.abs(change(execution)) <= Math.abs(held) + 1e-9;
+    const within = (limit: number, test: (execution: Execution) => boolean) =>
+      waiting.findIndex(
+        (execution, index) =>
+          index > 0 && seconds(execution) - seconds(next) <= limit && test(execution)
+      );
+
+    let pick = 0;
+    if (next.positionEffect === "OPENING" && held * change(next) < 0) {
+      pick = within(
+        REVERSAL_SECONDS,
+        (execution) => execution.positionEffect === "CLOSING" && closes(execution)
+      );
+    } else if (next.positionEffect === "CLOSING" && !closes(next)) {
+      // Opened and closed within the same second, listed the other way round.
+      pick = within(
+        0,
+        (execution) =>
+          execution.positionEffect === "OPENING" &&
+          change(execution) * change(next) < 0 &&
+          held * change(execution) >= 0
+      );
+    }
+
+    const [chosen] = waiting.splice(Math.max(pick, 0), 1);
+    // A closing fill without a position is skipped below, so it changes nothing.
+    if (!(chosen.positionEffect === "CLOSING" && Math.abs(held) < 1e-9)) {
+      held += change(chosen);
+      if (Math.abs(held) < 1e-9) held = 0;
+    }
+    result.push(chosen);
+  }
+
+  return result;
+}
+
 export function buildTrades(
   executions: Execution[],
   options: { multiDay?: boolean } = {}
@@ -897,7 +957,7 @@ export function buildTrades(
       position = null;
     }
 
-    for (const execution of group) {
+    for (const execution of inTradingOrder(group)) {
       let remaining = execution.quantity;
 
       const signed =
